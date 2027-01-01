@@ -78,6 +78,23 @@ public sealed class UnmeteredRequestTests(PostgresFixture postgres)
     public Task Schema_reference_is_refused(string field, string value, string named) =>
         AssertRefusedAsync($$"""{"model":"fast","messages":[{"role":"user","content":"hi"}],"{{field}}":{{value}}}""", named);
 
+    [Fact]
+    public async Task Refused_schema_reference_says_why_and_what_to_do()
+    {
+        await using var gateway = await BudgetGateway.StartAsync(postgres, new FakeProvider());
+
+        using var response = await gateway.PostAsync(
+            """{"model":"fast","messages":[{"role":"user","content":"hi"}],"functions":[{"name":"f","parameters":{"$ref":"#/$defs/d"}}]}""");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["error"]!;
+        Assert.Equal(
+            "'functions[0].parameters.$ref' is not supported: Weir can't tell how many tokens it would cost. "
+            + "A provider may bill the whole definition again each time a $ref points to it. "
+            + "Replace each $ref with the definition it points to, and remove $defs.",
+            (string?)error["message"]);
+    }
+
     [Theory]
     [InlineData("""{"type":"browser_search"}""")]
     [InlineData("""{"type":"mcp","server_label":"x"}""")]

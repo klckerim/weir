@@ -77,7 +77,10 @@ public static class MeteredFields
     private static readonly Refusal NotText = new("", "Message content must be text.");
     private static readonly Refusal NotAFunction = new("", "Only tools of type 'function' are allowed.");
     private static readonly Refusal Unknown = new("", "Remove this field.");
-    private static readonly Refusal Reference = new("", "Write out the definition instead of referring to it.");
+    private static readonly Refusal Reference = new(
+        "",
+        "A provider may bill the whole definition again each time a $ref points to it. "
+        + "Replace each $ref with the definition it points to, and remove $defs.");
 
     private static Refusal? CheckBody(JsonObject body)
     {

@@ -223,12 +223,13 @@ Why 4,096:
 ### Prompt: count with both providers' tokenizers (open, recommended as a follow-up)
 - \+ Gemma's published tokenizer gave Gemini's number exactly in 28 of 28 texts. The larger of the two counts would be exact for both current providers, close the gap for rare languages and crafted text, and make reservations tighter than a factor of 1.5.
 - − A vocabulary file of about 5 MB with a licence of its own, tokenizing twice, and it has to be checked whether `Microsoft.ML.Tokenizers` reads it. Google doesn't promise that Gemini keeps using it, so some margin stays.
-- Not part of this step: it needs the owner's decision.
+- Not part of this step. Owner, 2027-01-01: before keys go to people the operator doesn't trust (ROADMAP). Until then the formula is frozen, and it is looked at again only when `weir.budget.overruns` shows something in real traffic.
 
-### `$ref` in schemas: count what the references expand to (open, a possible follow-up)
+### `$ref` in schemas: count what the references expand to (a possible follow-up)
 - \+ Clients that generate schemas from nested types (Pydantic, for example) use `$ref`. They get a 400 now.
 - − Weir would have to resolve references the way the provider does: local ones only, recursive ones refused, sizes that saturate.
 - Open WebUI 0.14.3 resolves references itself before sending, so it isn't affected.
+- Owner, 2027-01-01: the refusal stays, with an error that says why and what to do. Count the expansion when a real client gets stuck on it (ROADMAP).
 
 ### Unknown fields: deny-list, or strip them
 - − A deny-list misses the next field a provider adds, and other spellings of the known ones.

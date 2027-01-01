@@ -52,7 +52,7 @@ Status: **done** on `feat/open-webui-trial` (`samples/open-webui/`); tried and a
 
 ## C1 — Completion cap (token budget)
 
-Status: **built 2026-12-26, waiting for the owner's trial.** Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
+Status: **done** on `feat/completion-cap`; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01. Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
 
 Why: a spending limit is only worth something if a request can't cost more than it reserved. Before C1 a request without `max_completion_tokens` / `max_tokens` reserved 512 tokens but could produce up to the model's maximum output, so `used_tokens` could pass `daily_token_limit` (SPEC §12 "Budget overrun is possible", §13).
 
@@ -147,11 +147,17 @@ Status: planned, not started.
 - PostgreSQL with a named volume; migrations at startup (single replica).
 - Secrets: `scripts/install.sh` writes a `.env` with a random database password and admin key (`chmod 600`); the operator adds provider keys there. The repository never contains it.
 - Published on `127.0.0.1` by default; exposing it on a network is the operator's explicit choice, documented with its consequences.
-- Also in this step (open questions in PROGRESS.md): a Kestrel `BadHttpRequestException` other than 408 → 400 `invalid_request` instead of 500; a partial index for `/admin/requests?outcome=<code>` (`(id) WHERE error_code IS NOT NULL`); `HostOptions.ShutdownTimeout` ≥ 65 s; readiness that tolerates a slow database.
+- Also in this step (open questions in PROGRESS.md): a Kestrel `BadHttpRequestException` other than 408 → 400 `invalid_request` instead of 500; likewise raw invalid UTF-8 in the body (e.g. byte `0xFF` in `model` or in a property name), which is a 500 `internal_error` today: `Utf8JsonReader` only notices it when the string is read, with an `InvalidOperationException` (no budget effect, it fails before the reservation); a partial index for `/admin/requests?outcome=<code>` (`(id) WHERE error_code IS NOT NULL`); `HostOptions.ShutdownTimeout` ≥ 65 s; readiness that tolerates a slow database.
 
 ## Known and accepted for now
 
+- **The prompt formula is frozen** (owner, 2027-01-01). No new kinds of text are measured. It is looked at again when `weir.budget.overruns` shows something in real traffic (ADR-0008).
+- **`$ref` in schemas is refused** (owner, 2027-01-01). Nested Pydantic models produce `$ref`, so a client that sends their schemas as they are gets a 400 that says why and what to do. Option when a real client gets stuck on it: resolve the references and count what they expand to (ADR-0008).
 - **Tool definitions are over-reserved about 5 times** (Open WebUI trial, 2026-12-26). `tools` count by their UTF-8 bytes (SPEC §5.4), so a chat with Open WebUI's built-in tools reserved ~41,900 tokens where Groq counted 8,504. Owner's decision (2026-12-26): it stays, because it errs in the safe direction: the limit holds, and settlement gives the difference back. The price is that a tenant with a small daily limit gets 400 for every chat with tools. Option when it hurts: count the JSON with the tokenizer, like text.
+
+## Before keys go to people the operator doesn't trust
+
+- **Count with Gemini's tokenizer too** (owner, 2027-01-01): take the larger of Weir's count and Gemma's. It closes the known gaps of the prompt margin on Gemini: rare languages, long mixed punctuation, and text crafted against the margin (up to 6.7 times its share). Needs a vocabulary file of about 5 MB with a licence of its own, and a check that `Microsoft.ML.Tokenizers` reads it (ADR-0008).
 
 ## Cancelled (2026-12-26)
 
