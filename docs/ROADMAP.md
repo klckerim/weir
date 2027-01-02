@@ -21,7 +21,7 @@ A step is done only when `scripts/verify.sh full` is green **and** the owner has
 | A1 | `/v1/models` compatibility | S | low | — |
 | A3 | Open WebUI sample (streaming off) | S | low | — |
 | C1 | Completion cap, token budget | M | medium | ADR-0008 |
-| A2 | Streaming (SSE) | L | **high** | ADR-0007 (draft) |
+| A2 | Streaming (SSE) | L | **high** | ADR-0007 |
 | C2 | Budget in micro-USD, day or month | L | **high** | new ADR |
 | B0 | Weir's own message for passed-through provider errors | S | low | — |
 | B | Key management: admin write API, Keys screen, 1:N keys | L | medium | new ADR |
@@ -70,22 +70,17 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **A2.0 in progress** on `feat/streaming` (since 2027-01-02): the smoke test script is ready, the owner runs it. A2a to A2c not started; they wait for ADR-0007's approval. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Proposed).
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (final version, waiting for the owner's approval). The ADR holds every rule; this section only the order.
 
-- **A2.0 — smoke test first (manual, real providers, never in tests):** `stream: true` with `stream_options.include_usage` against Groq and Gemini. Record **in which field each returns streaming usage** (a top-level `usage` on the last chunk, `x_groq.usage`, on every chunk?), whether thinking tokens are included, and what a cancelled stream looks like. Results in `docs/pricing-sources.md`; ADR-0007 is accepted (or changed) on that basis. Docs checked 2026-12-26: Gemini documents `stream_options.include_usage`; Groq documents `stream_options`, but `include_usage` wasn't visible in its reference.
-- Rules (ADR-0007):
-  - Request validated, estimated and reserved as today; Weir sets `stream_options.include_usage = true` upstream and swallows the usage-only chunk when the client didn't ask for it.
-  - **Fallback only before the response is committed** (status and headers written to the client). After the first upstream 2xx: no fallback.
-  - `AttemptSeconds` covers the time to the status and the first event; then `StreamIdleSeconds` (30, new) between events and `StreamMaxSeconds` (300, new) for the whole stream.
-  - **Mid-stream break** (upstream reset, idle / max timeout, client disconnect, shutdown, oversized event, bug): settle, never release (ADR-0003) at max(estimate, prompt estimate + output tokens counted so far), `usage_estimated = true`.
-  - **Complete stream without usage**: same rule; counted per provider in a new metric.
-  - **Size**: `MaxStreamEventBytes` (1 MiB, the only thing held in memory) and `MaxStreamBytes` (16 MiB) instead of `MaxResponseBodyBytes`.
-  - Error after commit: a final SSE error event, code `stream_interrupted` (new), no `[DONE]`; log row 200 + `stream_interrupted` (or 499 `client_disconnected`).
-  - Headers: `x-weir-provider`, `-model`, `-attempts`, `-request-id` on commit; no budget-remaining header on streams.
-  - Log row written after the stream ends; new column `streamed`. The concurrency slot is held for the whole stream (`MaxRequests` 32 = 32 simultaneous chats).
-- Sub-steps: **A2a** SSE parser + happy path (with and without client-requested usage) · **A2b** breaks, timeouts, billing rules · **A2c** size limits, metrics, `streamed` column.
-- Tests: a streaming `FakeProvider` (scripted events, delays driven by `FakeTimeProvider`, a break after N events).
-- After A2: Open WebUI with streaming on, and the sample README updated.
+| Sub-step | Work | Ends with |
+|---|---|---|
+| A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
+| A2a | Normal streams: SSE parser, forwarding, usage, settlement at the end | The owner tries it in Open WebUI |
+| A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
+| A2c | Limits, metrics, log column | The owner's approval |
+
+- **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged.
+- A2a also updates the sample README: streaming no longer has to be off in Open WebUI.
 
 ## C2 — Budget in micro-USD, per day or month
 
