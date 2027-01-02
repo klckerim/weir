@@ -14,6 +14,11 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
 
     private const double MinBreakerSeconds = 0.5;
 
+    /// <summary>Far above any measured ratio; a larger value is a typo.</summary>
+    private const double MaxPromptTextFactor = 100;
+
+    private const long MaxPromptOverheadTokens = 100_000;
+
     /// <summary>A day, Polly's upper bound for the sampling and break durations.</summary>
     private const double MaxBreakerSeconds = 86_400;
 
@@ -105,9 +110,39 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             errors.Add("Weir:MaxResponseBodyBytes must be between 1 and 2147483647.");
         }
 
-        if (options.DefaultCompletionReserve <= 0)
+        if (options.CompletionCaps.Default <= 0)
         {
-            errors.Add("Weir:DefaultCompletionReserve must be positive.");
+            errors.Add("Weir:CompletionCaps:Default must be positive.");
+        }
+
+        foreach (var (alias, cap) in options.CompletionCaps.Aliases)
+        {
+            if (cap <= 0)
+            {
+                errors.Add($"Weir:CompletionCaps:Aliases:{alias} must be positive.");
+            }
+
+            // A cap that applies to nothing is a typo, and the alias it was meant for would silently get the default.
+            if (!options.Aliases.ContainsKey(alias))
+            {
+                errors.Add($"Weir:CompletionCaps:Aliases:{alias} is not configured under Weir:Aliases.");
+            }
+        }
+
+        // Below 1 the reservation would be smaller than the tokens Weir itself counts.
+        if (options.PromptEstimate.TextFactor is not (>= 1 and <= MaxPromptTextFactor))
+        {
+            errors.Add($"Weir:PromptEstimate:TextFactor must be between 1 and {MaxPromptTextFactor}.");
+        }
+
+        if (options.PromptEstimate.TokensPerRequest is < 0 or > MaxPromptOverheadTokens)
+        {
+            errors.Add($"Weir:PromptEstimate:TokensPerRequest must be between 0 and {MaxPromptOverheadTokens}.");
+        }
+
+        if (options.PromptEstimate.TokensPerMessage is < 0 or > MaxPromptOverheadTokens)
+        {
+            errors.Add($"Weir:PromptEstimate:TokensPerMessage must be between 0 and {MaxPromptOverheadTokens}.");
         }
 
         if (options.EstimatorExactCountMaxChars <= 0)

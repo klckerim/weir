@@ -1,6 +1,6 @@
 # Roadmap — Weir as a product
 
-Direction (owner, 2026-12-26): Weir is a self-hosted, OpenAI-compatible LLM gateway for small teams that never goes over its spending limit (SPEC §0). No deploy for now; the goal is a gateway real clients use locally. This file holds the design of every planned step. SPEC.md stays the source of truth for what is built: a step updates SPEC (and writes its ADR) when it starts, not before.
+Direction (owner, 2026-12-26): Weir is a self-hosted, OpenAI-compatible LLM gateway for small teams that reserves every request against a spending limit before it is sent (SPEC §0). No deploy for now; the goal is a gateway real clients use locally. This file holds the design of every planned step. SPEC.md stays the source of truth for what is built: a step updates SPEC (and writes its ADR) when it starts, not before.
 
 **Status of every step below: planned, not started** (unless its own line says otherwise).
 
@@ -10,7 +10,7 @@ A1 + A3 → C1 → A2 → C2 → B0 → B → D → E
 
 - A1 + A3 come first so the current gateway can be tried with a real client (Open WebUI, streaming off) before anything new is built.
 - **Everything after C1 may be reordered by what real use shows.**
-- C1 (completion cap) comes before streaming (A2) because it closes today's budget overrun, which the product promise depends on; streaming then builds on a budget that holds.
+- C1 (completion cap) comes before streaming (A2) because it closes the budget overrun seen in the trial, which the spending limit depends on; streaming then builds on a budget that holds.
 
 ## How a step ends (CLAUDE.md)
 
@@ -52,15 +52,19 @@ Status: **done** on `feat/open-webui-trial` (`samples/open-webui/`); tried and a
 
 ## C1 — Completion cap (token budget)
 
-Status: planned, not started. ADR-0008 is written at the start of the step.
+Status: **done** on `feat/completion-cap`; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01. Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
 
-Why: the product promise is "never goes over its spending limit". Today a request without `max_completion_tokens` / `max_tokens` reserves `DefaultCompletionReserve` (512) but can produce up to the model's maximum output, so `used_tokens` can pass `daily_token_limit` (SPEC §12 "Budget overrun is possible", §13).
+Why: a spending limit is only worth something if a request can't cost more than it reserved. Before C1 a request without `max_completion_tokens` / `max_tokens` reserved 512 tokens but could produce up to the model's maximum output, so `used_tokens` could pass `daily_token_limit` (SPEC §12 "Budget overrun is possible", §13).
 
 1. **First a red test** that shows today's overrun: a tenant with a budget that fits one request at the estimate, a request without a completion limit, a fake provider that (like a real one) produces more completion tokens than the reservation → today `used_tokens` > `daily_token_limit`. The test asserts `used_tokens` ≤ the limit and fails before the fix.
-2. **Cap per alias, with a default that doesn't cut answers.** Each alias gets a completion cap (configuration, e.g. `MaxCompletionTokens`); without one, a gateway-wide default generous enough not to truncate normal answers, thinking included (the value is chosen in ADR-0008 from the smoke-test data in `docs/pricing-sources.md`). How the setting sits in configuration (`Weir:Aliases` is an alias → target list today) is decided in ADR-0008.
-3. **The cap goes upstream.** When the client sends no limit, Weir adds the cap to the upstream body; when it sends a larger one, the larger one is clamped to the cap (ADR-0008 confirms clamp vs. 400). Which field each provider honours (`max_completion_tokens` vs. `max_tokens`, and whether thinking tokens count against it) is checked per provider before the field is chosen. The reservation's completion part = cap × `n`, so the reservation covers the worst case.
-4. **`finish_reason = length` is logged**: the request was cut by the cap (or the client's own limit). New `request_log` column (e.g. `finish_reason` of the response, or a `truncated` flag) and a metric, so an operator sees whether a cap is too small.
-5. What stays: estimator, reserve / settle / release, token budget. Remaining overrun after C1: only the gap between Weir's prompt estimate (`o200k_base`) and the provider's own count, and images given by URL (SPEC §12). Whether to add a safety margin on the prompt part is an ADR-0008 question.
+2. **Fixed cap per alias, with a default that doesn't cut normal answers:** 4,096 (owner, 2026-12-26). It never shrinks to fit the remaining budget.
+3. **The cap goes upstream only when the client sends no limit.** A limit the client sends is never changed, even above the cap, and the reservation follows it (owner, 2026-12-26). Without one, the reservation's completion part = cap × `n`. Measured 2026-12-26: Groq and Gemini both honour `max_completion_tokens`, and thinking counts against it.
+4. **`finish_reason = length` is logged**: the request was cut by the cap (or the client's own limit). New `request_log` column `finish_reason` and the metric `weir.finish_reasons`, so an operator sees whether a cap is too small. The Console doesn't show the column yet: its field list is fixed (SPEC §14.4), so that belongs to a Console step.
+5. **The prompt estimate gets a margin.** The trial's overruns came from both parts: every prompt was 71 tokens short, and two of the six went over because of that alone (ADR-0008).
+6. **Errors with numbers:** a refused reservation says how many tokens are needed and how many are left; `tenants create` warns when the daily limit is below the cap (owner, 2026-12-26).
+7. **General rule: Weir forwards nothing whose token cost it can't estimate** (owner, 2026-12-26). Images, audio, files, tools the provider runs itself, `extra_body` and every unknown field → 400. An allow-list; what passed before and what it cost is listed in ADR-0008.
+8. **The claim is honest everywhere** (owner, 2026-12-26): reserved before sending, the answer bounded by the limit sent to the provider, the prompt a measured margin and not a proof, deviations visible in `weir.budget.overruns`. SPEC §0 and §12 say what a deviation can cost at worst.
+9. What stays: the reserve / settle / release statements and the token budget.
 - Trade-off: a larger cap reserves more per request, so a tenant near its limit is refused earlier; settlement gives the unused part back.
 - Touches: `CompletionLimits`, the handler (body rewrite), `GatewayOptions` + validator, the response reader (`finish_reason`), `request_log` + migration, SPEC §5.1, §5.4, §12, §13.
 
@@ -90,6 +94,7 @@ Status: planned, not started. New ADR at the start of the step.
 - **Unit: integer micro-USD** (`bigint`, 1 USD = 1,000,000). No floats anywhere in budget arithmetic.
 - **Prices** as integer micro-USD per 1M tokens (`$0.17 / 1M` = 170,000). Cost = ceil(tokens × price / 1,000,000), computed without overflow (numeric / `Int128`), saturating. Rounding up errs toward over-counting by at most 1 µUSD per attempt, and is deterministic so tests can compute exact fits.
 - **Reserve** = estimated prompt tokens × the highest input price among the alias's targets + completion budget (C1's cap × `n`) × the highest output price among them. The maximum, because a released reservation is handed on to the next target (ADR-0003), so it must cover whichever target serves. Re-reservation after a billed attempt uses the same rule.
+- **`service_tier` changes the price per token, not the tokens** (OpenAI, Groq). It is allowed today because the budget counts tokens; with a money budget it has to be refused, fixed or priced.
 - **Settle** = actual tokens × the serving target's price; an attempt billed at the estimate costs estimate × that target's price.
 - **Every alias target must have a price** (startup validation); `0` is allowed (MockProvider). Without a price a money limit can't be enforced.
 - **Price snapshot in `request_log`**: `cost_micros` (the charge, all attempts) + the final target's input and output price at request time. Prices still come from configuration and change with a restart.
@@ -142,11 +147,17 @@ Status: planned, not started.
 - PostgreSQL with a named volume; migrations at startup (single replica).
 - Secrets: `scripts/install.sh` writes a `.env` with a random database password and admin key (`chmod 600`); the operator adds provider keys there. The repository never contains it.
 - Published on `127.0.0.1` by default; exposing it on a network is the operator's explicit choice, documented with its consequences.
-- Also in this step (open questions in PROGRESS.md): a Kestrel `BadHttpRequestException` other than 408 → 400 `invalid_request` instead of 500; a partial index for `/admin/requests?outcome=<code>` (`(id) WHERE error_code IS NOT NULL`); `HostOptions.ShutdownTimeout` ≥ 65 s; readiness that tolerates a slow database.
+- Also in this step (open questions in PROGRESS.md): a Kestrel `BadHttpRequestException` other than 408 → 400 `invalid_request` instead of 500; likewise raw invalid UTF-8 in the body (e.g. byte `0xFF` in `model` or in a property name), which is a 500 `internal_error` today: `Utf8JsonReader` only notices it when the string is read, with an `InvalidOperationException` (no budget effect, it fails before the reservation); a partial index for `/admin/requests?outcome=<code>` (`(id) WHERE error_code IS NOT NULL`); `HostOptions.ShutdownTimeout` ≥ 65 s; readiness that tolerates a slow database.
 
 ## Known and accepted for now
 
+- **The prompt formula is frozen** (owner, 2027-01-01). No new kinds of text are measured. It is looked at again when `weir.budget.overruns` shows something in real traffic (ADR-0008).
+- **`$ref` in schemas is refused** (owner, 2027-01-01). Nested Pydantic models produce `$ref`, so a client that sends their schemas as they are gets a 400 that says why and what to do. Option when a real client gets stuck on it: resolve the references and count what they expand to (ADR-0008).
 - **Tool definitions are over-reserved about 5 times** (Open WebUI trial, 2026-12-26). `tools` count by their UTF-8 bytes (SPEC §5.4), so a chat with Open WebUI's built-in tools reserved ~41,900 tokens where Groq counted 8,504. Owner's decision (2026-12-26): it stays, because it errs in the safe direction: the limit holds, and settlement gives the difference back. The price is that a tenant with a small daily limit gets 400 for every chat with tools. Option when it hurts: count the JSON with the tokenizer, like text.
+
+## Before keys go to people the operator doesn't trust
+
+- **Count with Gemini's tokenizer too** (owner, 2027-01-01): take the larger of Weir's count and Gemma's. It closes the known gaps of the prompt margin on Gemini: rare languages, long mixed punctuation, and text crafted against the margin (up to 6.7 times its share). Needs a vocabulary file of about 5 MB with a licence of its own, and a check that `Microsoft.ML.Tokenizers` reads it (ADR-0008).
 
 ## Cancelled (2026-12-26)
 

@@ -127,6 +127,32 @@ public sealed class GatewayOptionsTests
         AssertFails(options, "MaxRequestJsonDepth");
     }
 
+    [Theory]
+    [InlineData(0.99)]
+    [InlineData(101)]
+    [InlineData(double.NaN)]
+    public void Prompt_text_factor_must_not_shrink_the_count(double factor)
+    {
+        var options = ValidOptions();
+        options.PromptEstimate.TextFactor = factor;
+
+        AssertFails(options, "PromptEstimate:TextFactor");
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(100_001)]
+    public void Prompt_overheads_must_be_a_plausible_number_of_tokens(long tokens)
+    {
+        var options = ValidOptions();
+        options.PromptEstimate.TokensPerRequest = tokens;
+        AssertFails(options, "PromptEstimate:TokensPerRequest");
+
+        options = ValidOptions();
+        options.PromptEstimate.TokensPerMessage = tokens;
+        AssertFails(options, "PromptEstimate:TokensPerMessage");
+    }
+
     [Fact]
     public void Max_response_body_must_be_positive()
     {
@@ -139,12 +165,26 @@ public sealed class GatewayOptionsTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public void Default_completion_reserve_must_be_positive(long tokens)
+    public void Completion_caps_must_be_positive(long tokens)
     {
         var options = ValidOptions();
-        options.DefaultCompletionReserve = tokens;
+        options.CompletionCaps.Default = tokens;
+        AssertFails(options, "CompletionCaps:Default");
 
-        AssertFails(options, "DefaultCompletionReserve");
+        options = ValidOptions();
+        options.CompletionCaps.Aliases["fast"] = tokens;
+        AssertFails(options, "CompletionCaps:Aliases:fast");
+    }
+
+    [Theory]
+    [InlineData("fats")]
+    [InlineData("Fast")] // alias names are case-sensitive
+    public void Completion_cap_must_name_a_configured_alias(string alias)
+    {
+        var options = ValidOptions();
+        options.CompletionCaps.Aliases[alias] = 100;
+
+        AssertFails(options, $"CompletionCaps:Aliases:{alias} is not configured");
     }
 
     [Theory]
