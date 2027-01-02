@@ -70,7 +70,7 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: the owner tried them in Open WebUI with real providers, A2b also with the MockProvider modes, and approved them (2027-01-02). They go into `main` with one PR, which the owner merges. A2c is left, not started.**
+Status: **in progress**. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: tried and approved by the owner, merged into `main` on 2027-01-02 (PR #12). A2c is in progress on `feat/streaming-limits`.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
@@ -193,6 +193,27 @@ Added after the code and security reviews (2027-01-02):
 - `Break_that_comes_after_the_circuit_opened_does_not_keep_it_open`: a break is reported only while the circuit is closed. **M**
 - `Text_that_is_not_valid_utf8_is_counted_by_its_length`: reading such a string throws in .NET.
 - Accepted: three broken streams on an otherwise quiet provider open its circuit for everyone, like three timeouts would (SPEC §12).
+
+**A2c tests** (2027-01-02, written before the code). All red before the code unless marked. **M** = also checked by mutation.
+
+Total size (`MaxStreamBytes`, ADR-0007 limits table, points 8, 10, 13 and 14)
+
+1. Unit, `SseReader`: a stream exactly as large as the limit ends normally; one byte more is refused, after every event that fits was handed out; comments count; never more than one byte beyond the limit is read.
+2. `Stream_over_the_total_size_limit_is_cut_and_settled`: the events that fit reach the client, then `stream_interrupted`; no fallback; the row keeps 200. **M**
+3. `Finished_answer_over_the_total_size_limit_is_settled_at_its_usage`: the limit is reached between the last usage and `[DONE]` → a normal end.
+4. `Stream_over_the_total_size_limit_does_not_count_as_a_breaker_failure`. **M**
+5. `Stream_over_the_total_size_limit_before_its_first_event_returns_502_without_fallback`: only comments; `upstream_invalid_response`, the reservation settled, like a first event that is too large.
+6. Unit: the setting must be positive and not below `MaxStreamEventBytes`; shipped value 64 MiB.
+
+Missing usage (point 9)
+
+7. `Whole_stream_without_usage_is_counted_by_provider`: `weir.usage.missing`, also when the usage is malformed. **M**
+8. `Stream_with_usage_or_a_broken_one_is_not_counted_as_missing_usage` (green before the code). **M**
+
+Log (point 15)
+
+9. `Log_row_says_whether_the_request_asked_for_a_stream`: on all three ways a row is written (settle, release, plain insert), for a broken stream and for a client that left. **M**
+10. The schema test knows the column.
 
 ## C2 — Budget in micro-USD, per day or month
 
