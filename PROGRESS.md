@@ -1,7 +1,16 @@
 # Progress
 
 ## Last session
-2027-01-02 (23) — **A2b approved by the owner** after trying it in Open WebUI, with the MockProvider modes and with a real provider. The PR from `feat/streaming` into `main` is opened with this entry (A2.0, A2a, A2a.1, A2b); the owner merges it. Documentation only, no code changed. **Next: A2c, not started; it begins when the owner says so.**
+2027-01-02 (24) — **A2c, stream size limit, missing usage and the `streamed` column: built on `feat/streaming-limits`, PR into `main` open, waiting for the owner's trial.** PR #12 (A2.0 to A2b) was merged by the owner. SPEC v0.44 (§5.1, §5.5 to §5.7, criterion 5f).
+- `MaxStreamBytes` (64 MiB) counts everything a provider sends in one stream. Over it the stream is cut after the last event that fits and billed like any broken one, or at its usage if the answer was whole; the breaker doesn't count it.
+- `weir.usage.missing` counts streams that ended with `[DONE]` but without a valid usage, by provider and model.
+- `request_log.streamed`: the request asked for a stream. Null in older rows. Migration `AddRequestLogStreamed`, one nullable column, runs when the gateway starts.
+- **A bug from A2b, found by criterion 8's test and fixed in a commit of its own (owner's decision):** the first calls to a provider that arrived together could end as a 500, because its circuit was built twice. It was on `main` too; CI had been green by luck.
+- Red tests first (20). `verify.sh full`: 1,120 .NET and 100 Console tests. `verify.sh e2e`: passed. 10 mutations, all caught. Code and security review: nothing blocking.
+- Tried on real Kestrel with curl against the mock: plain, stream, Stop, and a gateway with a limit of 2,000 bytes; the log rows and the budget added up. Not tried: a real provider.
+- **Next: the owner tries A2c, approves and merges. C2 isn't started; it begins when the owner says so.**
+
+Before that: 2027-01-02 (23) — **A2b approved by the owner** after trying it in Open WebUI, with the MockProvider modes and with a real provider. The PR from `feat/streaming` into `main` is opened with this entry (A2.0, A2a, A2a.1, A2b); the owner merges it. Documentation only, no code changed. **Next: A2c, not started; it begins when the owner says so.**
 
 Before that: 2027-01-02 (22) — **A2b, breaks, timeouts and billing: built on `feat/streaming`.** SPEC v0.43 (§5.1, §5.4, §5.5, §5.7, §5.8, criteria 5d and 5e).
 - Before the first event, an error, an end, a reset or a timeout settles the reservation and falls back with a new one. After it, a broken answer costs the largest of reservation, last usage and counted output, ends with a `stream_interrupted` event and counts for the breaker if the provider broke it.
@@ -127,7 +136,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; the owner merges it. Then A2c, not started.
+- **A2**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; merged on 2027-01-02 (PR #12). A2c built on `feat/streaming-limits`, waiting for the owner's trial.
   - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
   - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
@@ -153,7 +162,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
 - [ADR-0004](docs/adr/0004-metric-names-and-genai-conventions.md) — `weir.*` metric names; GenAI semconv only for the stable `error.type` and duration buckets, with a mapping table (Accepted).
 - [ADR-0003](docs/adr/0003-settle-when-the-provider-may-have-billed.md) — settle at the estimate whenever the provider may have billed; release only when billing is impossible; re-reserve before a fallback (Accepted). Implemented in step 6.
 - [ADR-0006](docs/adr/0006-console-behind-admin-endpoints.md) — Console as a SPA over the gateway's `/admin`, separate admin key pasted by the operator, no new `/v1` headers, chaos through the gateway (Accepted).
-- [ADR-0007](docs/adr/0007-streaming-chat-completions.md) — streaming: commit at the first usable event, no fallback after it; the last usage counts; a broken stream settles at least the reservation (Accepted 2027-01-02, not implemented yet).
+- [ADR-0007](docs/adr/0007-streaming-chat-completions.md) — streaming: commit at the first usable event, no fallback after it; the last usage counts; a broken stream settles at least the reservation (Accepted 2027-01-02; implemented in A2a to A2c).
 - [ADR-0008](docs/adr/0008-completion-cap.md) — fixed completion cap per alias, sent upstream only when the client has no limit; prompt margin; nothing unmeterable goes upstream; errors with numbers (Accepted 2026-12-26).
 - [ADR-0005](docs/adr/0005-deploy-target-render-and-neon.md) — deploy to Render free web service + Neon free Postgres instead of Azure (**Proposed**; accepted at the deploy step after the listed checks).
 

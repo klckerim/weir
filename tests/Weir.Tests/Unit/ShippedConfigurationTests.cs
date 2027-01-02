@@ -89,6 +89,8 @@ public sealed class ShippedConfigurationTests
         Assert.Equal(4 * 1024 * 1024, new GatewayOptions().MaxResponseBodyBytes);
         Assert.Equal(1024 * 1024, Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>()?.MaxStreamEventBytes);
         Assert.Equal(1024 * 1024, new GatewayOptions().MaxStreamEventBytes);
+        Assert.Equal(64 * 1024 * 1024, Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>()?.MaxStreamBytes);
+        Assert.Equal(64 * 1024 * 1024, new GatewayOptions().MaxStreamBytes);
         Assert.Equal(32, new ConcurrencyLimitOptions().MaxRequests);
     }
 

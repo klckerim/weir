@@ -5,6 +5,9 @@ namespace Weir.Gateway.Providers;
 /// <summary>An event is larger than <c>Weir:MaxStreamEventBytes</c>, or can only become so.</summary>
 public sealed class SseEventTooLargeException() : Exception("The event is larger than Weir:MaxStreamEventBytes.");
 
+/// <summary>The provider sent more than <c>Weir:MaxStreamBytes</c> in one stream.</summary>
+public sealed class SseStreamTooLargeException() : Exception("The stream is larger than Weir:MaxStreamBytes.");
+
 /// <summary>
 /// Reads the <c>data</c> of server-sent events (ADR-0007). Of <c>event</c> only the name <c>error</c> matters; comments and
 /// the other fields (<c>id</c>, <c>retry</c>) are skipped: no chat completion uses them. Written by hand because the
@@ -15,7 +18,8 @@ public sealed class SseEventTooLargeException() : Exception("The event is larger
 /// The <c>data</c> lines of one event together, framing included. Never more than this and the blank line after it is
 /// buffered of an event, whatever the provider sends.
 /// </param>
-public sealed class SseReader(Stream stream, int maxEventBytes)
+/// <param name="maxStreamBytes">Everything the provider sends, comments and framing included.</param>
+public sealed class SseReader(Stream stream, int maxEventBytes, long maxStreamBytes)
 {
     private const int ReadSize = 16 * 1024;
 
@@ -32,6 +36,7 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
     private int _scanned;
     private int _end;
 
+    private long _streamRoom = maxStreamBytes;
     private bool _firstLine = true;
     private bool _ended;
 
@@ -43,6 +48,7 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
     /// end of the stream. A last event without the blank line after it counts.
     /// </summary>
     /// <exception cref="SseEventTooLargeException">The reader can't be used any further.</exception>
+    /// <exception cref="SseStreamTooLargeException">The same. Every event that fits was returned before.</exception>
     public async ValueTask<ReadOnlyMemory<byte>?> ReadAsync(CancellationToken cancellationToken)
     {
         _data.ResetWrittenCount();
@@ -167,7 +173,9 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
         return true;
     }
 
-    /// <summary>Reads more of the current line, but no more than it takes to know that the event is too large.</summary>
+    /// <summary>
+    /// Reads more of the current line, but no more than it takes to know that the event, or the whole stream, is too large.
+    /// </summary>
     private async ValueTask FillAsync(long eventBytes, CancellationToken cancellationToken)
     {
         var pending = _end - _start;
@@ -191,7 +199,15 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
         }
 
         var free = _buffer.AsMemory(_end);
-        var read = await stream.ReadAsync(free[..(int)Math.Min(free.Length, room)], cancellationToken);
+        // With nothing left of the stream's limit, one more byte tells a stream that ends here from one that goes on.
+        var most = Math.Min(Math.Min(free.Length, room), Math.Max(_streamRoom, 1));
+        var read = await stream.ReadAsync(free[..(int)most], cancellationToken);
+        if (read > _streamRoom)
+        {
+            throw new SseStreamTooLargeException();
+        }
+
+        _streamRoom -= read;
         _end += read;
         _ended = read == 0;
     }

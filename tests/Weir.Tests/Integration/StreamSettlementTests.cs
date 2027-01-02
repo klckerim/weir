@@ -98,6 +98,91 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
         Assert.Equal(estimate, row.PromptTokens + row.CompletionTokens);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":5}")]
+    public async Task Whole_stream_without_usage_is_counted_by_provider(string usage)
+    {
+        var last = $$$"""{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]{{{usage}}}}""";
+        await using var gateway = await BudgetGateway.StartAsync(
+            postgres, new FakeProvider().StreamWith(StreamSamples.Content("Hello"), last, StreamSamples.Done));
+        using var missing = new MetricRecorder(gateway.Services, WeirMetrics.MeterName, "weir.usage.missing");
+
+        using var response = await gateway.PostAsync(StreamSamples.Request);
+
+        var counted = Assert.Single(missing.Measurements);
+        Assert.Equal(1, counted.Value);
+        Assert.Equal("primary", counted.Tag("weir.provider"));
+        Assert.Equal("primary-fast-model", counted.Tag("weir.model"));
+    }
+
+    [Fact]
+    public async Task Stream_with_usage_or_a_broken_one_is_not_counted_as_missing_usage()
+    {
+        var primary = new FakeProvider();
+        await using var gateway = await BudgetGateway.StartAsync(postgres, primary);
+        using var missing = new MetricRecorder(gateway.Services, WeirMetrics.MeterName, "weir.usage.missing");
+
+        // The last one broke off before its usage could come: that says nothing about the provider's reporting.
+        foreach (var stream in new[] { StreamSamples.Groq, StreamSamples.Gemini, [StreamSamples.Content("Hello")] })
+        {
+            primary.StreamWith(stream);
+            using var response = await gateway.PostAsync(StreamSamples.Request);
+        }
+
+        Assert.Equal(3, (await gateway.LogRowsAsync()).Count);
+        Assert.Empty(missing.Measurements);
+    }
+
+    [Theory]
+    [InlineData("settled")]
+    [InlineData("released")]
+    [InlineData("refused")] // before a reservation: the plain insert
+    public async Task Log_row_says_whether_the_request_asked_for_a_stream(string end)
+    {
+        foreach (var streaming in new[] { true, false })
+        {
+            var primary = end == "released" ? new FakeProvider().RespondWith(HttpStatusCode.BadRequest, "{}")
+                : streaming ? new FakeProvider().StreamWith(StreamSamples.Groq)
+                : new FakeProvider();
+            await using var gateway = await BudgetGateway.StartAsync(postgres, primary);
+            if (end == "refused")
+            {
+                await gateway.SeedUsageAsync(used: BudgetGateway.Limit);
+            }
+
+            using var response = await gateway.PostAsync(streaming ? StreamSamples.Request : BudgetGateway.RequestBody);
+
+            Assert.Equal(
+                end switch { "released" => HttpStatusCode.BadRequest, "refused" => HttpStatusCode.TooManyRequests, _ => HttpStatusCode.OK },
+                response.StatusCode);
+            Assert.Equal(streaming, await LoggedStreamedAsync(gateway));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Log_row_of_a_stream_that_did_not_finish_says_it_was_one(bool clientLeaves)
+    {
+        var stream = new ScriptedStream();
+        await using var gateway = await BudgetGateway.StartAsync(postgres, new FakeProvider().RespondWith(_ => stream.Response()));
+        await stream.SendAsync(StreamSamples.Content("Hello"));
+        using (var response = await gateway.PostStreamAsync())
+        {
+            await using var events = await EventReader.OpenAsync(response);
+            await events.NextAsync();
+            if (!clientLeaves)
+            {
+                stream.End();
+                await events.RestAsync();
+            }
+        }
+
+        Assert.Equal(clientLeaves ? "client_disconnected" : "stream_interrupted", (await gateway.WaitForLogRowAsync()).ErrorCode);
+        Assert.True(await LoggedStreamedAsync(gateway));
+    }
+
     [Fact]
     public async Task Stream_is_settled_and_logged_before_done_is_sent()
     {
@@ -298,6 +383,26 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
         await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 502);
     }
 
+    [Fact]
+    public async Task Stream_over_the_total_size_limit_before_its_first_event_returns_502_without_fallback()
+    {
+        // Comments aren't events, so only the total ends them before the attempt timeout does.
+        var body = string.Concat(Enumerable.Repeat(": keep-alive\n", 200)) + ScriptedStream.Events(StreamSamples.Groq);
+        var secondary = new FakeProvider().StreamWith(StreamSamples.Groq);
+        var settings = BudgetGateway.Settings();
+        settings["Weir:MaxStreamEventBytes"] = "1000";
+        settings["Weir:MaxStreamBytes"] = "1000";
+        await using var gateway = await BudgetGateway.StartAsync(
+            postgres, new FakeProvider().RespondWith(HttpStatusCode.OK, body, "text/event-stream"), settings: settings, secondary: secondary);
+        var estimate = gateway.Estimate(StreamSamples.Request);
+
+        using var response = await gateway.PostAsync(StreamSamples.Request);
+
+        await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadGateway, "api_error", "upstream_invalid_response");
+        Assert.Empty(secondary.Requests);
+        await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 502);
+    }
+
     [Theory]
     [InlineData("application/json", """{"id":"c1","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}""")]
     [InlineData("text/event-stream", "data: hello\n\n")]
@@ -314,6 +419,13 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
         await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadGateway, "api_error", "upstream_invalid_response");
         Assert.Empty(secondary.Requests);
         await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 502);
+    }
+
+    private static async Task<bool?> LoggedStreamedAsync(BudgetGateway gateway)
+    {
+        await using var connection = await gateway.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("SELECT streamed FROM request_log", connection);
+        return await command.ExecuteScalarAsync(CancellationToken) as bool?;
     }
 
     private static async Task<RequestLog> AssertReservationSettledAsync(BudgetGateway gateway, long estimate, int expectedStatus)

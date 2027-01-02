@@ -176,6 +176,18 @@ public sealed class GatewayOptionsTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
+    [InlineData((1024 * 1024) - 1)] // the limit of one event could never be reached
+    public void Max_stream_must_not_be_smaller_than_one_event(long bytes)
+    {
+        var options = ValidOptions();
+        options.MaxStreamBytes = bytes;
+
+        AssertFails(options, "Weir:MaxStreamBytes must be at least Weir:MaxStreamEventBytes");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
     public void Completion_caps_must_be_positive(long tokens)
     {
         var options = ValidOptions();

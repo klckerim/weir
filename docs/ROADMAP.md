@@ -59,7 +59,7 @@ Why: a spending limit is only worth something if a request can't cost more than 
 1. **First a red test** that shows today's overrun: a tenant with a budget that fits one request at the estimate, a request without a completion limit, a fake provider that (like a real one) produces more completion tokens than the reservation → today `used_tokens` > `daily_token_limit`. The test asserts `used_tokens` ≤ the limit and fails before the fix.
 2. **Fixed cap per alias, with a default that doesn't cut normal answers:** 4,096 (owner, 2026-12-26). It never shrinks to fit the remaining budget.
 3. **The cap goes upstream only when the client sends no limit.** A limit the client sends is never changed, even above the cap, and the reservation follows it (owner, 2026-12-26). Without one, the reservation's completion part = cap × `n`. Measured 2026-12-26: Groq and Gemini both honour `max_completion_tokens`, and thinking counts against it.
-4. **`finish_reason = length` is logged**: the request was cut by the cap (or the client's own limit). New `request_log` column `finish_reason` and the metric `weir.finish_reasons`, so an operator sees whether a cap is too small. The Console doesn't show the column yet: its field list is fixed (SPEC §14.4), so that belongs to a Console step.
+4. **`finish_reason = length` is logged**: the request was cut by the cap (or the client's own limit). New `request_log` column `finish_reason` and the metric `weir.finish_reasons`, so an operator sees whether a cap is too small. The Console doesn't show the column yet: its field list is fixed (SPEC §14.4), so that belongs to a Console step (the same goes for A2c's `streamed`).
 5. **The prompt estimate gets a margin.** The trial's overruns came from both parts: every prompt was 71 tokens short, and two of the six went over because of that alone (ADR-0008).
 6. **Errors with numbers:** a refused reservation says how many tokens are needed and how many are left; `tenants create` warns when the daily limit is below the cap (owner, 2026-12-26).
 7. **General rule: Weir forwards nothing whose token cost it can't estimate** (owner, 2026-12-26). Images, audio, files, tools the provider runs itself, `extra_body` and every unknown field → 400. An allow-list; what passed before and what it cost is listed in ADR-0008.
@@ -70,7 +70,7 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: the owner tried them in Open WebUI with real providers, A2b also with the MockProvider modes, and approved them (2027-01-02). They go into `main` with one PR, which the owner merges. A2c is left, not started.**
+Status: **in progress**. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: tried and approved by the owner, merged into `main` on 2027-01-02 (PR #12). A2c is built on `feat/streaming-limits` and waits for the owner's trial and approval.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
@@ -78,7 +78,7 @@ Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streami
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
 | A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
 | A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Done** (2027-01-02), approved by the owner |
-| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
+| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | Built (2027-01-02), waiting for the owner's approval |
 
 - **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged. Met on 2027-01-02.
 - A2a also updates the sample README (streaming no longer has to be off in Open WebUI) and SPEC.
@@ -193,6 +193,38 @@ Added after the code and security reviews (2027-01-02):
 - `Break_that_comes_after_the_circuit_opened_does_not_keep_it_open`: a break is reported only while the circuit is closed. **M**
 - `Text_that_is_not_valid_utf8_is_counted_by_its_length`: reading such a string throws in .NET.
 - Accepted: three broken streams on an otherwise quiet provider open its circuit for everyone, like three timeouts would (SPEC §12).
+
+**A2c tests** (2027-01-02, written before the code). All red before the code unless marked. **M** = also checked by mutation.
+
+Total size (`MaxStreamBytes`, ADR-0007 limits table, points 8, 10, 13 and 14)
+
+1. Unit, `SseReader`: a stream exactly as large as the limit ends normally; one byte more is refused, after every event that fits was handed out; comments count; never more than one byte beyond the limit is read.
+2. `Stream_over_the_total_size_limit_is_cut_and_settled`: the events that fit reach the client, then `stream_interrupted`; no fallback; the row keeps 200. **M**
+3. `Finished_answer_over_the_total_size_limit_is_settled_at_its_usage`: the limit is reached between the last usage and `[DONE]` → a normal end.
+4. `Stream_over_the_total_size_limit_does_not_count_as_a_breaker_failure`. **M**
+5. `Stream_over_the_total_size_limit_before_its_first_event_returns_502_without_fallback`: only comments; `upstream_invalid_response`, the reservation settled, like a first event that is too large.
+6. Unit: the setting must be positive and not below `MaxStreamEventBytes`; shipped value 64 MiB.
+
+Missing usage (point 9)
+
+7. `Whole_stream_without_usage_is_counted_by_provider`: `weir.usage.missing`, also when the usage is malformed. **M**
+8. `Stream_with_usage_or_a_broken_one_is_not_counted_as_missing_usage` (green before the code). **M**
+
+Log (point 15)
+
+9. `Log_row_says_whether_the_request_asked_for_a_stream`: on all three ways a row is written (settle, release, plain insert), for a broken stream and for a client that left. **M**
+10. The schema test knows the column.
+
+Decided while building, within ADR-0007:
+- **`MaxStreamBytes` counts what the provider sends,** comments and framing included, also before the first event. Events alone would leave a provider that only sends comments uncounted.
+- **`streamed` is what the request asked for,** not whether a stream began: a Stop before the first event costs the full reservation too, and the status already tells how far a request got.
+- **`streamed` is null in older rows,** like `finish_reason` and `trace_id`: streams were logged without it since A2a, and `false` would be wrong for them.
+
+Ideas that came up, not built:
+- **Missing usage without streaming isn't counted.** Such an answer is settled at the estimate (`usage_estimated`), but `weir.usage.missing` is defined for streams only (ADR-0007, point 9).
+- **A provider's name in an alias may differ in case from its name under `Providers`.** Everything accepts that except `ProviderCircuits`, which then always sees a closed circuit, so a late break is reported although the circuit is open (point 14). Found by reading, not tested.
+
+Found while building and fixed in a commit of its own (owner, 2027-01-02): the first calls to a provider that arrived together could end as a 500, because its circuit was built twice (since A2b). `First_calls_to_a_provider_that_arrive_together_share_one_circuit`.
 
 ## C2 — Budget in micro-USD, per day or month
 

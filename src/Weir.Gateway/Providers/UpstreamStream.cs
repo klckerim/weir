@@ -26,6 +26,7 @@ public sealed class UpstreamStream : IDisposable
     /// applies any more; the caller's token carries the stream's own limits.
     /// </summary>
     /// <exception cref="SseEventTooLargeException">An event is larger than <c>Weir:MaxStreamEventBytes</c>.</exception>
+    /// <exception cref="SseStreamTooLargeException">The stream is larger than <c>Weir:MaxStreamBytes</c>.</exception>
     public async ValueTask<StreamChunk?> ReadAsync(CancellationToken cancellationToken) =>
         await ReadChunkAsync(_events, cancellationToken);
 
