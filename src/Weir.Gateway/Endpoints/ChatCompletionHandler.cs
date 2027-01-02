@@ -104,6 +104,8 @@ public sealed partial class ChatCompletionHandler(
             return await RejectAsync(call, invalid);
         }
 
+        call.Streamed = request.Streaming;
+
         // Before anything is estimated: what Weir can't meter doesn't go upstream (ADR-0008).
         if (!MeteredFields.TryCheck(request.Body, out var unmetered))
         {
@@ -670,6 +672,7 @@ public sealed partial class ChatCompletionHandler(
             FallbackUsed = call.FallbackUsed,
             TraceId = call.TraceId,
             FinishReason = finishReason,
+            Streamed = call.Streamed,
         };
     }
 
@@ -702,6 +705,9 @@ public sealed partial class ChatCompletionHandler(
 
         /// <summary>Set once the model is known to be a configured alias; a client's string is never logged.</summary>
         public string? Alias { get; set; }
+
+        /// <summary>The client asked for a stream; false until its request could be read.</summary>
+        public bool Streamed { get; set; }
 
         public long? Estimate { get; set; }
 

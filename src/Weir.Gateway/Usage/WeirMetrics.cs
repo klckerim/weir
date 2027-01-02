@@ -27,6 +27,7 @@ public sealed class WeirMetrics
     private readonly Histogram<double> _upstreamDuration;
     private readonly Counter<long> _settleFailures;
     private readonly Counter<long> _pricingMissing;
+    private readonly Counter<long> _usageMissing;
     private readonly Counter<long> _finishReasons;
     private readonly Counter<long> _budgetOverruns;
 
@@ -60,6 +61,10 @@ public sealed class WeirMetrics
             "weir.pricing.missing",
             unit: "{attempt}",
             description: "Billed attempts on a model without a configured price; their cost_usd is null (SPEC §6).");
+        _usageMissing = meter.CreateCounter<long>(
+            "weir.usage.missing",
+            unit: "{stream}",
+            description: "Streams that ended with [DONE] but without a valid usage; settled at the reservation or more (SPEC §5.4).");
         _finishReasons = meter.CreateCounter<long>(
             "weir.finish_reasons",
             unit: "{completion}",
@@ -141,6 +146,13 @@ public sealed class WeirMetrics
                 { "weir.overrun", overrun },
             });
         }
+    }
+
+    /// <summary>A stream was complete, but its provider never said what it cost (ADR-0007, point 9).</summary>
+    public void UsageMissing(RouteTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        _usageMissing.Add(1, new TagList { { "weir.provider", target.Provider }, { "weir.model", target.Model } });
     }
 
     public void FallbackTaken(string alias, string fromProvider, string reason) =>

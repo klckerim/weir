@@ -52,4 +52,10 @@ public sealed class RequestLog
     /// completion limit (SPEC §5.6). Null without a usable answer, or when the provider said something else.
     /// </summary>
     public string? FinishReason { get; set; }
+
+    /// <summary>
+    /// The request asked for a stream (<c>stream: true</c>), whether or not one was sent. False for a body that could not be
+    /// read as a request; null only in rows older than the column.
+    /// </summary>
+    public bool? Streamed { get; set; }
 }

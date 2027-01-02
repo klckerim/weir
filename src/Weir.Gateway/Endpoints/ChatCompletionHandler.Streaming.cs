@@ -78,6 +78,11 @@ public sealed partial class ChatCompletionHandler
             await SettleAnswerAsync(
                 call, reservation, target, statusCode, estimate, answer.Usage ?? answer.AtLeast(reserved),
                 usageEstimated: answer.Usage is null, answer.FinishReason);
+            if (answer.Usage is null)
+            {
+                metrics.UsageMissing(target);
+            }
+
             await EndAsync(DoneEvent);
             return;
         }
@@ -194,6 +199,10 @@ public sealed partial class ChatCompletionHandler
             catch (SseEventTooLargeException)
             {
                 return new StreamEnd(StreamEndKind.Broken, "an event larger than its limit");
+            }
+            catch (SseStreamTooLargeException)
+            {
+                return new StreamEnd(StreamEndKind.Broken, "larger than its limit");
             }
             catch (Exception exception) when (ProviderForwarder.IsTransportFailure(exception))
             {

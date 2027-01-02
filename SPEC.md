@@ -2,7 +2,7 @@
 
 > Every LLM call from my apps passes through it, gets metered, and is either let through or refused.
 
-Status: Draft v0.43 · Owner: Kerim · Last updated: 2027-01-02
+Status: Draft v0.44 · Owner: Kerim · Last updated: 2027-01-02
 
 ---
 
@@ -93,7 +93,7 @@ Explicitly out:
 - Weir Console (§14): a local, operator-only UI over read-only admin endpoints — requests table, tenant panel, Playground, chaos panel.
 
 ### v1 — "you can see it work"
-- Streaming (SSE): §5.1 "Streaming", ADR-0007. Built: normal streams (ROADMAP A2a), the billing of broken streams and their timeouts (A2b). Still to come: a total size limit, `weir.usage.missing` and the log's `streamed` column (A2c)
+- Streaming (SSE): §5.1 "Streaming", ADR-0007. Built: normal streams (ROADMAP A2a), the billing of broken streams and their timeouts (A2b), a total size limit, `weir.usage.missing` and the log's `streamed` column (A2c)
 - Dashboard charts on top of the Console (§14): cost per tenant over time, p95 latency, fallback count
 - ~~Public demo page: demo key with a tiny budget + chaos button that switches the deployed MockProvider into failure mode~~ — **cancelled 2026-12-26** (§0: Weir is a self-hosted product, not a demo). With it, the MockProvider hardening that was planned before a public deploy (capped `hang` / `slow`, connection limits, a key on its `/v1`, a rate-limited `/_control`) is cancelled too: MockProvider stays a local tool for runs, demos and k6, and is never deployed (§5.8). Chaos stays a Development-only operator tool (§14).
 - k6 load-test results published in the README
@@ -150,9 +150,10 @@ Response:
 - *Headers:* `text/event-stream`, `Cache-Control: no-cache`, `x-weir-provider`, `x-weir-model`, `x-weir-attempts`, `x-weir-request-id`. No `x-weir-budget-remaining`: it is only known after the settlement.
 - *End:* Weir settles and writes the log row **before** it sends `[DONE]`, so a client that has seen the end can rely on both.
 - *An event larger than `MaxStreamEventBytes`* (config, default 1 MiB, its `data` lines with their framing) ends the stream. An event is the only part of a stream held in memory. As the first event → `502 upstream_invalid_response`.
+- *A stream larger than `MaxStreamBytes`* (config, default 64 MiB, at least `MaxStreamEventBytes`; everything the provider sends, comments and framing included) ends too. It only stops a provider that never ends: the longest answer measured takes 18 MiB (ADR-0007). Every event that fits is forwarded first. Before the first event → `502 upstream_invalid_response`.
 - *A failure before the first event* (an error event, `[DONE]`, the end of the stream, a reset, the attempt timeout) has shown the client nothing, so the next target is tried (§5.5).
 - *A whole answer* doesn't need its `[DONE]`: once every choice has a `finish_reason` and a valid `usage` came with the last of them or later, a connection that ends, breaks or goes silent is a normal end. Weir sends `[DONE]` itself. A `usage` alone proves nothing: Gemini sends one with every chunk.
-- *A stream that breaks after its first event* (reset, end without `[DONE]`, an error event, data that isn't a JSON object, an event over the limit, or one of the two stream timeouts, §5.5) gets one last event in the error shape below, `code` = `stream_interrupted`, and no `[DONE]`. There is no fallback any more: the client already has a part of the answer. The message is Weir's own; the provider's error event (an `error` object, or any event named `error`) is never forwarded, because its text can name the operator's organization. Budget and log row are written before this event too. A client that stopped reading gets no last event; its connection is cut.
+- *A stream that breaks after its first event* (reset, end without `[DONE]`, an error event, data that isn't a JSON object, an event or a stream over its limit, or one of the two stream timeouts, §5.5) gets one last event in the error shape below, `code` = `stream_interrupted`, and no `[DONE]`. There is no fallback any more: the client already has a part of the answer. The message is Weir's own; the provider's error event (an `error` object, or any event named `error`) is never forwarded, because its text can name the operator's organization. Budget and log row are written before this event too. A client that stopped reading gets no last event; its connection is cut.
 
 Errors use the OpenAI shape `{"error": {"message": "...", "type": "...", "code": "..."}}`:
 
@@ -317,6 +318,7 @@ Configuration (`appsettings.json`; secrets from environment variables such as `W
     "MaxRequestJsonDepth": 64,
     "MaxResponseBodyBytes": 4194304,
     "MaxStreamEventBytes": 1048576,
+    "MaxStreamBytes": 67108864,
     "TenantCache": { "TtlSeconds": 60, "NegativeTtlSeconds": 10, "NegativeSizeLimit": 10000, "LookupTimeoutSeconds": 2 },
     "IpRateLimit": { "PermitsPerMinute": 300 },
     "ConcurrencyLimit": { "MaxRequests": 32 },
@@ -329,7 +331,7 @@ Configuration (`appsettings.json`; secrets from environment variables such as `W
 ```
 
 - A provider's `BaseUrl` must be absolute `http` or `https`, and **`https` when the provider has an `ApiKey`** (loopback addresses excepted, for local fakes): the key must never travel in clear text. It must not contain user info, a query or a fragment: a credential belongs in `ApiKey` (a header), while HttpClient's logs and spans carry the request URI. Checked at startup; the app refuses to start otherwise.
-- `MaxResponseBodyBytes` (§5.1) caps how much of an upstream response is buffered, so a misbehaving provider can't exhaust memory. A stream isn't buffered; `MaxStreamEventBytes` caps its largest event.
+- `MaxResponseBodyBytes` (§5.1) caps how much of an upstream response is buffered, so a misbehaving provider can't exhaust memory. A stream isn't buffered; `MaxStreamEventBytes` caps its largest event, and `MaxStreamBytes` all of it.
 - The `mock` provider and the `mock` and `demo-fallback` aliases (MockProvider, §5.8) exist **only in `appsettings.Development.json`**, for local runs. The provider has no key, so `http` is allowed. Production configuration never contains them. `demo-fallback` is `mock` then `primary` / `openai/gpt-oss-20b` (Groq): with MockProvider in `server_error` it shows a real fallback (`x-weir-attempts: 2`, `weir.fallbacks`) locally. The second target is Groq because it answers reliably; `gemini-helium` timed out on half the calls in the first demo. It calls a real provider, so it is for manual demos only, never for tests or k6. The `mock-b` provider and the `local-fallback` alias (both Development only) give a fallback with no real provider (§14.5).
 - `IpRateLimit`, `ConcurrencyLimit` and `ForwardedHeaders` are described in §5.3. Production sets `ForwardedHeaders.Enabled = true` and `KnownNetworks` explicitly (§9).
 
@@ -379,7 +381,7 @@ Decision per attempt:
 - If the client disconnects, the upstream call is cancelled. If its body was already sent, the attempt is settled at the estimate; otherwise the reservation is released. Either way with `CancellationToken.None` (§5.4, ADR-0003), and the log row is 499 / `client_disconnected` (§5.6).
 
 ### 5.6 Usage log
-Table `request_log`: `id, tenant_id, alias, provider, model, status_code, error_code, prompt_tokens, completion_tokens, estimated_tokens, usage_estimated, cost_usd (numeric, nullable), latency_ms, attempts, fallback_used, created_at, trace_id, finish_reason`. `trace_id`: `varchar(32)`, nullable for rows written before v0.25; the `x-weir-request-id` of the response (§5.1). `finish_reason`: `varchar(16)`, nullable.
+Table `request_log`: `id, tenant_id, alias, provider, model, status_code, error_code, prompt_tokens, completion_tokens, estimated_tokens, usage_estimated, cost_usd (numeric, nullable), latency_ms, attempts, fallback_used, created_at, trace_id, finish_reason, streamed`. `trace_id`: `varchar(32)`, nullable for rows written before v0.25; the `x-weir-request-id` of the response (§5.1). `finish_reason`: `varchar(16)`, nullable. `streamed`: `boolean`, null only for rows written before v0.44.
 
 - One row per chat-completion request from an authenticated tenant, including rejected ones (400, 403, 404, 413, 429 `budget_exceeded`, 5xx). No row for unauthenticated requests (401), rate-limited requests (429 `rate_limited`), requests refused by the concurrency limit (503 `server_overloaded`, §5.3) or `/v1/models`; those are counted in metrics only.
 - Never store prompt/completion content or any key.
@@ -388,6 +390,7 @@ Table `request_log`: `id, tenant_id, alias, provider, model, status_code, error_
 - `prompt_tokens` / `completion_tokens` are what the request **charged to the budget**: the billed tokens of every attempt added together (provider usage, or the estimate for an attempt settled at the estimate, ADR-0003). Both are null when nothing was charged (rejected before a reservation, or released). `usage_estimated` = at least part of that charge is Weir's estimate. Billing is read from these columns, never from `status_code`: a 429 `budget_exceeded` after a billed attempt (AC 12b) carries a charge, a released 502 doesn't.
 - `estimated_tokens` is the reservation estimate, recorded so the gap between estimate and actual usage can be measured (§12, §13). It is never a charge.
 - `finish_reason` says why a 2xx answer ended: `stop`, `length`, `tool_calls`, `content_filter` or `function_call`. With several choices, `length` if any was cut, otherwise the first known one; the same over all chunks of a stream. Null without a usable answer, for rows written before v0.40, and when the provider sent anything else (its own text is never stored). `length` means the answer hit the completion limit, the client's or the alias's cap (§5.1). Not in the admin API or the Console yet (§14.4).
+- `streamed` says whether the request asked for a stream (`stream: true`), also when it was refused or failed before one began; the status tells that. False for a request that failed validation before its `stream` was taken over (not JSON, too large, or a field with a wrong value). Together with 499 it shows how often somebody pressed Stop (§12). Not in the admin API or the Console yet either.
 - Cost = `prompt_tokens` × `InputPer1M` + output tokens × `OutputPer1M` (output tokens = actual − `prompt_tokens`, §5.4), divided by 1,000,000, with the price from `Pricing` at request time.
 - Written in the same transaction as settle/release (§5.4), **before** the response is returned. This keeps tests deterministic and the `x-weir-budget-remaining` header accurate, at the cost of one database round trip per request (v1 may move it to a background channel if measurements justify it).
 - Requests rejected before a reservation is made get a plain insert. If that insert fails, the error is logged and the response is unchanged.
@@ -409,6 +412,7 @@ Table `request_log`: `id, tenant_id, alias, provider, model, status_code, error_
     - For a streaming call it is the time to the first event, not the whole stream; the log's `latency_ms` is the whole stream.
     - Buckets follow the GenAI conventions' recommendation, up to 60 s.
   - `weir.finish_reasons` (counter): `weir.alias`, `weir.provider`, `weir.model`, `weir.finish_reason` (the §5.6 values, or `unknown`), `weir.completion_limit` = `alias_cap` | `client` (whose limit applied). One per 2xx answer. `length` with `alias_cap` means the cap cut an answer: if that happens often, the cap is too small.
+  - `weir.usage.missing` (counter): `weir.provider`, `weir.model`. One per stream that ended with `[DONE]` but had no valid `usage`; it is settled at the reservation or more (§5.4). A provider that shows up here regularly is billed by guesswork. Broken streams and answers without streaming aren't counted.
   - `weir.budget.overruns` (counter): `weir.provider`, `weir.model`, `weir.overrun` = `reservation` | `prompt`. At most one per settlement (§0, §12).
     - `reservation`: the whole cost was above the reservation. The day may end over its limit.
     - `prompt`: only the prompt was above its share, and unused completion made up for it. Nothing overran, but the margin is too small for this kind of text: the early warning to raise `PromptEstimate.TextFactor`.
@@ -449,6 +453,7 @@ Integration tests: WebApplicationFactory + Testcontainers PostgreSQL + in-proces
 5c. **Streaming:** a provider's events reach the client as they arrive, with unchanged data and in order; only a chunk with nothing but usage is dropped, unless the client asked for it. The provider is always asked for usage. The last usage is settled once and the log row written before `[DONE]` is sent; the `x-weir-*` headers are there except the remaining budget. A failure before the first event is an ordinary JSON error or a fallback. The attempt timeout and the overall deadline don't cut a running stream. Nothing stays reserved, however a stream ends.
 5d. **Broken streams:** an answer that breaks off is settled at the largest of the reservation, the last usage seen and the counted output, ends with a `stream_interrupted` event and without `[DONE]`, and counts as the provider's failure if it was one. A whole answer that only lost its `[DONE]` is settled at its usage and is a normal 200. A usage without a `finish_reason` for every choice doesn't make an answer whole. An error, an end, a reset or a timeout before the first event is settled and falls back with a new reservation; if that doesn't fit → 429. A provider's error event never reaches the client.
 5e. **Stream timeouts:** a provider silent for `Timeouts.StreamIdleSeconds` and a stream longer than `Timeouts.StreamMaxSeconds` are cut and settled; regular events keep a stream alive. A client that stops reading is cut after the maximum time and frees its slot. A client that leaves cancels the upstream call.
+5f. **Stream size, missing usage, log:** a stream over `MaxStreamBytes` is cut after the last event that fits and settled like any broken one, or at its usage if the answer was whole; it doesn't count toward the breaker. A limit below `MaxStreamEventBytes` fails at startup. A stream that ends with `[DONE]` but without a valid usage adds one to `weir.usage.missing`. `streamed` is in the log row of every request that passed validation, whichever way it ended.
 6. Budget exhausted → 429 `budget_exceeded` with `Retry-After`; the fake provider received no call. The message names what the request needs and what is left, and suggests a smaller completion limit only when that can help.
 7. A single request whose estimate exceeds the daily limit → 400 `invalid_request`, with both numbers in the message.
 7b. **Completion cap:** a request without a completion limit reaches every target with `max_completion_tokens` = the alias's cap and without `max_tokens`, and reserves cap × `n`; a provider that writes as much as it is allowed to can't push `used_tokens` over the daily limit. A limit the client sends arrives unchanged, also above the cap, and is what is reserved. A cap ≤ 0 or for an unknown alias fails at startup.

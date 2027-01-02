@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -293,6 +295,43 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
         Assert.Equal("primary", await run.NextProviderAsync()); // the slot is free, and the provider did nothing wrong
     }
 
+    [Fact]
+    public async Task Stream_over_the_total_size_limit_is_cut_and_settled()
+    {
+        string[] fits = [EarlyUsage, StreamSamples.Content("lo")];
+        await using var run = await StartAsync(maxStreamBytes: SizeOf(fits));
+
+        var rest = await run.ExceedAfterAsync(fits);
+
+        Assert.Contains("stream_interrupted", Assert.Single(rest), StringComparison.Ordinal);
+        await AssertBrokenAsync(run, run.Gateway.Estimate(StreamSamples.Request));
+        Assert.Empty(run.Secondary.Requests);
+    }
+
+    [Fact]
+    public async Task Finished_answer_over_the_total_size_limit_is_settled_at_its_usage()
+    {
+        string[] answer = [StreamSamples.Content("Hello"), StreamSamples.GroqFinish];
+        await using var run = await StartAsync(maxStreamBytes: SizeOf(answer));
+
+        var rest = await run.ExceedAfterAsync(answer);
+
+        Assert.Equal([StreamSamples.Done], rest);
+        Assert.Equal((StreamSamples.GroqTotal, 0), await run.Gateway.UsageAsync());
+        Assert.Null(Assert.Single(await run.Gateway.LogRowsAsync()).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Stream_over_the_total_size_limit_does_not_count_as_a_breaker_failure()
+    {
+        string[] fits = [StreamSamples.Content("Hello")];
+        await using var run = await StartAsync(maxStreamBytes: SizeOf(fits));
+
+        await run.ExceedAfterAsync(fits);
+
+        Assert.Equal("primary", await run.NextProviderAsync());
+    }
+
     [Theory]
     [InlineData(Break.End)]
     [InlineData(Break.Reset)]
@@ -461,7 +500,9 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
         return row;
     }
 
-    private async Task<Run> StartAsync(string request = StreamSamples.Request, int maxRequests = 32)
+    private static int SizeOf(string[] events) => Encoding.UTF8.GetByteCount(ScriptedStream.Events(events));
+
+    private async Task<Run> StartAsync(string request = StreamSamples.Request, int maxRequests = 32, int? maxStreamBytes = null)
     {
         var stream = new ScriptedStream();
         var clock = new FakeTimeProvider(BudgetGateway.Now);
@@ -476,7 +517,13 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
         settings["Weir:CircuitBreaker:SamplingSeconds"] = "3600";
         settings["Weir:CircuitBreaker:BreakSeconds"] = "3600";
         settings["Weir:MaxStreamEventBytes"] = "300000";
-        settings["Weir:ConcurrencyLimit:MaxRequests"] = maxRequests.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        settings["Weir:ConcurrencyLimit:MaxRequests"] = maxRequests.ToString(CultureInfo.InvariantCulture);
+        if (maxStreamBytes is { } bytes)
+        {
+            settings["Weir:MaxStreamBytes"] = bytes.ToString(CultureInfo.InvariantCulture);
+            settings["Weir:MaxStreamEventBytes"] = bytes.ToString(CultureInfo.InvariantCulture);
+        }
+
         var gateway = await BudgetGateway.StartAsync(postgres, primary, settings: settings, secondary: secondary, clock: clock);
         return new Run(gateway, stream, clock, secondary, request);
     }
@@ -550,6 +597,15 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
                     break;
             }
 
+            return await Events.RestAsync();
+        }
+
+        /// <summary>The provider sends these, which fill the stream's limit, and then a little more before it ends.</summary>
+        public async Task<List<string>> ExceedAfterAsync(string[] data)
+        {
+            await ReadAsync(data);
+            await stream.SendAsync(StreamSamples.Content("!"));
+            stream.End();
             return await Events.RestAsync();
         }
 

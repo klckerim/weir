@@ -118,6 +118,10 @@ namespace Weir.Gateway.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("status_code");
 
+                    b.Property<bool?>("Streamed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("streamed");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");

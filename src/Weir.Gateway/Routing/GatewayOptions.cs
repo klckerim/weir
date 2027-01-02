@@ -46,6 +46,12 @@ public sealed class GatewayOptions
     /// </summary>
     public int MaxStreamEventBytes { get; set; } = 1024 * 1024;
 
+    /// <summary>
+    /// A stream is cut once its provider has sent this much, comments and framing included. It only stops a provider that
+    /// never ends: a stream isn't buffered. 64 MiB is 3.5 times the longest answer measured (ADR-0007).
+    /// </summary>
+    public long MaxStreamBytes { get; set; } = 64 * 1024 * 1024;
+
     /// <summary>Completion limits for requests that have none of their own (SPEC §5.1, ADR-0008).</summary>
     public CompletionCapOptions CompletionCaps { get; set; } = new();
 

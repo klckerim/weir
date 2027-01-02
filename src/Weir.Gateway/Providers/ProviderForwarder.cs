@@ -295,7 +295,8 @@ public sealed class ProviderForwarder(
         {
             if (string.Equals(response.Content.Headers.ContentType?.MediaType, EventStream, StringComparison.OrdinalIgnoreCase))
             {
-                var events = new SseReader(await response.Content.ReadAsStreamAsync(linked), options.Value.MaxStreamEventBytes);
+                var events = new SseReader(
+                    await response.Content.ReadAsStreamAsync(linked), options.Value.MaxStreamEventBytes, options.Value.MaxStreamBytes);
                 var first = await UpstreamStream.ReadChunkAsync(events, linked);
                 if (first is { Kind: StreamChunkKind.Answer } answer)
                 {
@@ -313,7 +314,7 @@ public sealed class ProviderForwarder(
         {
             return new AttemptResult(AttemptOutcome.Cancelled, attempt.RequestSent);
         }
-        catch (SseEventTooLargeException)
+        catch (Exception exception) when (exception is SseEventTooLargeException or SseStreamTooLargeException)
         {
             body = null;
         }

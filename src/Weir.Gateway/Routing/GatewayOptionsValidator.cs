@@ -115,6 +115,11 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             errors.Add("Weir:MaxStreamEventBytes must be positive.");
         }
 
+        if (options.MaxStreamBytes < Math.Max(1, options.MaxStreamEventBytes))
+        {
+            errors.Add("Weir:MaxStreamBytes must be at least Weir:MaxStreamEventBytes.");
+        }
+
         if (options.CompletionCaps.Default <= 0)
         {
             errors.Add("Weir:CompletionCaps:Default must be positive.");
