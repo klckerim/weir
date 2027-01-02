@@ -1,14 +1,14 @@
 # Roadmap — Weir as a product
 
-Direction (owner, 2026-12-26): Weir is a self-hosted, OpenAI-compatible LLM gateway for small teams that reserves every request against a spending limit before it is sent (SPEC §0). No deploy for now; the goal is a gateway real clients use locally. This file holds the design of every planned step. SPEC.md stays the source of truth for what is built: a step updates SPEC (and writes its ADR) when it starts, not before.
+Direction (owner, 2027-01-02): Weir is a small, self-hosted LLM gateway that accounts for what every request costs (SPEC §0). No deploy for now; the goal is a gateway real clients use locally. This file holds the design of every planned step. SPEC.md stays the source of truth for what is built: a step updates SPEC (and writes its ADR) when it starts, not before.
 
 **Status of every step below: planned, not started** (unless its own line says otherwise).
 
 ## Order
 
-A1 + A3 → C1 → A2 → **real use** → C2 → B0 → B → D → E
+A1 + A3 → C1 → A2 → **cleanup + B0** → then C2, B, D, E; the owner picks the next one
 
-**Now: a few days of real use (owner, 2027-01-02).** A1, A3, C1 and A2 are done. No new step starts in this time. Afterwards the owner picks the next one, C2, B0 or B, from their usage notes, so the order after "real use" is not fixed.
+**Now: cleanup + B0 (owner, 2027-01-02),** built, waiting for the owner's trial and approval. A1, A3, C1 and A2 are done. Afterwards the owner picks the next step, so the order after it is not fixed.
 
 - A1 + A3 come first so the current gateway can be tried with a real client (Open WebUI, streaming off) before anything new is built.
 - **Everything after C1 may be reordered by what real use shows.**
@@ -25,7 +25,8 @@ A step is done only when `scripts/verify.sh full` is green **and** the owner has
 | C1 | Completion cap, token budget | M | medium | ADR-0008 |
 | A2 | Streaming (SSE) | L | **high** | ADR-0007 |
 | C2 | Budget in micro-USD, day or month | L | **high** | new ADR |
-| B0 | Weir's own message for passed-through provider errors | S | low | — |
+| Cleanup | Console without Playground and Chaos | S | low | ADR-0006 update |
+| B0 | Weir's own message for provider errors | S | low | — |
 | B | Key management: admin write API, Keys screen, 1:N keys | L | medium | new ADR |
 | D | Console restructure | L | low–medium | ADR-0006 update |
 | E | One-command install with docker compose | M | medium | ADR-0006 update |
@@ -180,7 +181,7 @@ Client and breaker (points 11 and 14)
 MockProvider (a development tool, for trying A2b by hand)
 
 25. `Mock_streams_the_answer_word_by_word_with_usage_when_asked`, `Mock_stream_break_mode_drops_the_connection_in_the_middle`, `Mock_stream_silence_mode_stops_in_the_middle_and_keeps_the_connection`. The two modes answer a request without `stream` like `ok`.
-26. The gateway's `/admin/chaos/mode` knows the two modes; the Console's Chaos tab shows them as two more buttons. No new screen.
+26. The gateway's `/admin/chaos/mode` knows the two modes; the Console's Chaos tab showed them as two more buttons until it was removed (2027-01-02).
 
 A2a tests that change because their interim behaviour ends: the breaks in `StreamSettlementTests` (last event, error code), the two first-event cases that now fall back, and `Stream_that_sends_no_first_event_is_cut_by_the_attempt_timeout`.
 
@@ -243,20 +244,27 @@ Status: planned, not started. New ADR at the start of the step.
 - **The budget header carries its unit in its name** (e.g. `x-weir-budget-remaining-usd`; the exact name and format are fixed in the ADR). `x-weir-budget-remaining` (tokens) goes away: a public API change, written in SPEC §5.1.
 - Mechanism unchanged: one-statement conditional upsert, settle / release + log row in one statement, no cancellation once sent, `numeric` comparison (ADR-0002).
 - Existing local tenants: migration gives them a default limit (e.g. $1 per day); there is no production data.
-- Impact: `BudgetStore` (all three statements), `PriceList`, `GatewayOptionsValidator`, the handler, the 400 pre-check (estimate over the limit), CLI arguments, `/admin/tenants`, Console (Tenants, Playground, budget bars), `scripts/seed-console.sh`, `scripts/demo.sh`.
+- Impact: `BudgetStore` (all three statements), `PriceList`, `GatewayOptionsValidator`, the handler, the 400 pre-check (estimate over the limit), CLI arguments, `/admin/tenants`, Console (Tenants, budget bars), `scripts/seed-console.sh`, `scripts/demo.sh`.
 - Test risk: ~8 .NET test files + `Infrastructure/BudgetGateway`, 6 Console files, 3 scripts. Criteria 7, 8, 9 and 12b change unit. Criterion 8 (concurrency) must compute the exact fit with the app's own cost function.
+
+## Cleanup — Console without Playground and Chaos
+
+Status: **built** on `chore/console-cleanup-provider-errors` (2027-01-02), waiting for the owner's trial.
+
+- Both screens are gone with their menu entries, components and tests, and so is `chaosEnabled` in `/admin/info`, which only they used.
+- MockProvider and its modes stay for development, scripts and the smoke test. `/admin/chaos/mode` stays too, but answers 404 in the `Production` environment even when targets are configured.
+- The Playwright smoke test sends its requests itself and switches `mock` through `/admin/chaos/mode`; what it checks on Requests is the same as before (SPEC C12).
 
 ## B0 — Provider error messages don't reach the client as they are
 
-Status: planned, not started. Added 2026-12-26 after the Open WebUI trial; it must be done before B.
+Status: **built** on `chore/console-cleanup-provider-errors` (2027-01-02), waiting for the owner's trial. Added 2026-12-26 after the Open WebUI trial.
 
-- Today: a provider 4xx that means "the request itself is invalid" is passed through with the provider's body unchanged (SPEC §5.1, §5.5). In the trial Groq's `413 Request too large` reached the chat window with **the operator's Groq organization id and a billing link** in its message. A key holder should learn neither: they get a key and a base URL, not a view of the operator's provider account (SPEC §0).
-- Change: the provider's status code still goes to the client, but the body is Weir's own message in the OpenAI error shape. What may be kept from the provider's error (e.g. `code`, `param`, which help a client fix its request) is an allow-list, decided at the start of the step; free text from the provider is never on it.
-- The operator still needs the provider's reason. Upstream bodies are never logged today because they can echo request content (SPEC §5.6), so the step also decides what, if anything, is recorded (e.g. the provider's `code` only).
-- Separate from the Kestrel `BadHttpRequestException` mapping in E: that one is about requests Weir can't read, this one about answers it passes on.
-- Since A2a.1 a 413 reaches the client only from the last target. Every other 4xx, and a 413 from an alias's only target, is still passed on as it is.
-- Test: every target answers 413 with an organization id and a link in the message → the client's body contains neither, the status is still 413, the reservation is released. The same for a 400 from the primary, where the secondary isn't called.
-- Touches: `UpstreamResult`, SPEC §5.1 (error table), §5.5, criterion 14.
+- Before: a provider 4xx that means "the request itself is invalid" was passed through with the provider's body unchanged. In the trial Groq's `413 Request too large` reached the chat window with **the operator's Groq organization id and a billing link** in its message. A key holder should learn neither: they get a key and a base URL, not a view of the operator's provider account (SPEC §0).
+- Now: the provider's status code and `Retry-After`, with `upstream_client_error` and a fixed message, one for 413 and one for every other 4xx (SPEC §5.1).
+- **Nothing of the provider's error is kept,** its `code` and `param` neither (owner: a fixed message and code). An allow-list of known codes, such as `context_length_exceeded`, is the option if a real client needs one.
+- **Nothing of it is logged either.** The log has the provider and the status, as before. The price: nobody sees why a provider refused a request (SPEC §12).
+- **Found on the way:** a 200 whose body is an error was passed on as an answer, text included. It is a `502 upstream_invalid_response` now, settled at the estimate as before, like a 2xx that isn't JSON.
+- Separate from the Kestrel `BadHttpRequestException` mapping in E: that one is about requests Weir can't read.
 
 ## B — Key management
 
@@ -277,8 +285,7 @@ Status: planned, not started.
 - **Overview**: today's and this month's spend, the keys (tenants) that spend most, error rate (5xx and upstream errors over all requests). One aggregate admin endpoint; a global time-range query needs an index on `request_log(created_at)` (today only `(tenant_id, created_at)`).
 - **Keys** (from B), **Requests** (as today).
 - **Providers**: the real circuit-breaker state per provider (Polly's breaker state provider on each pipeline — the API is checked in the docs at implementation time) and which provider took the traffic over the last N minutes (from `request_log`).
-- **Chaos**: only in Development (`chaosEnabled`), outside the main menu.
-- **Playground → "Test this key" in the key detail.** Weir stores only the hash, so the Console can't know a key later: the operator pastes it, or the test is offered right after creation / rotation while the key is still in React state.
+- Chaos and Playground are not part of it any more: both screens were removed on 2027-01-02. **Open:** the plan had the Playground come back as "Test this key" in the key detail; the owner decides when D starts.
 
 ## E — One-command install with docker compose
 

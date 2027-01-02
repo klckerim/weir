@@ -3,7 +3,9 @@ namespace Weir.Gateway.Routing;
 /// <summary>What the request does after one upstream attempt (SPEC §5.5).</summary>
 public enum AttemptAction
 {
-    /// <summary>Return the provider's response to the client: a 2xx JSON object, or a 4xx that blames the request.</summary>
+    /// <summary>
+    /// Return the provider's response to the client: a 2xx answer as it is, or the status of a 4xx that blames the request.
+    /// </summary>
     Return,
 
     /// <summary>Answer <c>502 upstream_invalid_response</c>; no fallback, the provider did the work (SPEC §5.1).</summary>
@@ -13,7 +15,7 @@ public enum AttemptAction
     Fallback,
 
     /// <summary>
-    /// Try the next target; when there is none, return the provider's response. The provider refused this request, but
+    /// Try the next target; when there is none, return the provider's status. The provider refused this request, but
     /// another may take it (413).
     /// </summary>
     FallbackOrReturn,
@@ -38,17 +40,17 @@ public enum AttemptBudget
 /// <summary>The response body as far as the decision cares.</summary>
 public enum ResponseBody
 {
+    /// <summary>A JSON object that doesn't report an error.</summary>
     JsonObject,
 
-    /// <summary>Read in full, but not a JSON object.</summary>
+    /// <summary>Read in full, but not an answer: no JSON object, or one that reports an error.</summary>
     Other,
 
-    /// <summary>Larger than <c>MaxResponseBodyBytes</c>: there is nothing to pass on.</summary>
+    /// <summary>Larger than <c>MaxResponseBodyBytes</c>, so not read in full.</summary>
     TooLarge,
 
     /// <summary>
-    /// The read failed after the status arrived (reset, attempt timeout): nothing to pass on, and the provider
-    /// stalled or broke off mid-response.
+    /// The read failed after the status arrived (reset, attempt timeout): the provider stalled or broke off mid-response.
     /// </summary>
     ReadFailed,
 
@@ -61,8 +63,8 @@ public enum ResponseBody
 
 /// <summary>
 /// The decision table of SPEC §5.5 with the Budget column of ADR-0003, as pure logic. A response is classified by its
-/// status, which arrives before the body; the body only matters for a 2xx (is it an answer?) and for a 4xx that would
-/// be passed through (is there anything to pass?).
+/// status, which arrives before the body; the body only matters for a 2xx (is it an answer?) and for a 4xx that blames
+/// the request (did it arrive whole?).
 /// </summary>
 /// <param name="BreakerFailure">Counts as a failure for the provider's circuit breaker.</param>
 /// <param name="ProviderConfigError">Most likely our configuration's fault (key, model id, <c>BaseUrl</c>): logged as such.</param>
@@ -88,8 +90,8 @@ public readonly record struct AttemptDecision(
         >= 300 and < 400 =>
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: true),
         // Provider-wide: a wrong, expired or unauthorized key (401, 403), our account out of credits (402), or a proxy
-        // in front of the provider wanting credentials (407). Counted, so a broken account opens the breaker; never
-        // passed through, it would show the provider's account state to a tenant.
+        // in front of the provider wanting credentials (407). Counted, so a broken account opens the breaker; the
+        // client never sees the status, it would show the provider's account state to a tenant.
         401 or 402 or 403 or 407 =>
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: true, ProviderConfigError: true),
         // Usually one alias's model id; counting it would let one bad id blackhole the provider's healthy models.
@@ -97,7 +99,7 @@ public readonly record struct AttemptDecision(
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: true),
         408 or 429 =>
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: true, ProviderConfigError: false),
-        // The request's fault, but a body we can't pass on leaves nothing to return (SPEC §5.1).
+        // A refusal that didn't arrive whole isn't taken as the provider's last word; the next target may answer (SPEC §5.1).
         >= 400 and < 500 when body is ResponseBody.TooLarge or ResponseBody.ReadFailed =>
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: false),
         // This request is too large for this provider (its context window, or a plan's tokens per minute); another may

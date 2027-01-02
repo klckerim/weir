@@ -172,8 +172,7 @@ public sealed class FallbackTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync();
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(ErrorBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadRequest, "invalid_request_error", "upstream_client_error");
         Assert.Equal("primary", Header(response, "x-weir-provider"));
         Assert.Equal("1", Header(response, "x-weir-attempts"));
         Assert.Empty(secondary.Requests);
@@ -217,8 +216,8 @@ public sealed class FallbackTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync();
 
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
-        Assert.Equal(TooLargeBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(
+            response, HttpStatusCode.RequestEntityTooLarge, "invalid_request_error", "upstream_client_error");
         Assert.Equal("secondary", Header(response, "x-weir-provider"));
         Assert.Equal("2", Header(response, "x-weir-attempts"));
         Assert.Single(secondary.Requests);

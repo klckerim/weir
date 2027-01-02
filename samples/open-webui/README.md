@@ -42,7 +42,7 @@ Open WebUI streams unless it was told not to. Nothing to do on a fresh setup. If
 
 Order of precedence: the model's value wins over the chat's, and the chat's over your own settings.
 
-- The `mock` alias (local runs only) streams a fixed text word by word, for about six seconds, and costs nothing. To see what a broken answer looks like, switch `mock` to `stream_break` or `stream_silence` in the Console's Chaos tab.
+- The `mock` alias (local runs only) streams a fixed text word by word, for about six seconds, and costs nothing. To see what a broken answer looks like, switch `mock` to `stream_break` or `stream_silence` (`docs/CONSOLE.md`, "See a fallback or an error on Requests").
 - **Pressing Stop costs the whole reservation**, about 4,200 tokens for a short chat, however little of the answer was there (docs/adr/0007). Weir can't know what the provider bills for a cancelled answer. A smaller **max_tokens** (below) makes it cheaper.
 - While a model thinks, nothing may appear for a few seconds. Groq's models send their thinking as text, which Open WebUI can show in a block of its own; Gemini's stays silent until the answer starts.
 

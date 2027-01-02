@@ -19,7 +19,7 @@ function required(name: string): string {
   return value;
 }
 
-/** Sets a MockProvider's mode through the gateway's chaos endpoint, as the Console does (SPEC §14.4). */
+/** Sets a MockProvider's mode through the gateway's chaos endpoint (SPEC §14.4). */
 async function setMode(page: Page, target: 'a' | 'b', mode: string): Promise<void> {
   const response = await page.request.post('/admin/chaos/mode', {
     headers: { Authorization: `Bearer ${adminKey}` },
@@ -37,7 +37,7 @@ async function setMode(page: Page, target: 'a' | 'b', mode: string): Promise<voi
  *
  * Depends on `Weir:CircuitBreaker` in the gateway's appsettings.json (FailureRatio 0.5, MinimumThroughput 5,
  * SamplingSeconds 30, BreakSeconds 30) and on this test's timeout (60 s, hooks included). One run makes three calls to
- * `mock` (this probe, the Playground `mock` request, the failing first attempt of `local-fallback`), and only the last
+ * `mock` (this probe, the served `mock` request, the failing first attempt of `local-fallback`), and only the last
  * one fails, so the breaker can open only at the very end of a run, never halfway. If those settings change:
  * - FailureRatio at or below 1/3 (or MinimumThroughput at or below 3 with it): back-to-back runs open the breaker
  *   again. Not red, but every next run waits BreakSeconds in this probe. Add a served `mock` call to lower the share.
@@ -77,45 +77,21 @@ test.afterEach(async ({ page }) => {
   await setMode(page, 'b', 'ok');
 });
 
-async function openTab(page: Page, name: 'Requests' | 'Tenants' | 'Playground' | 'Chaos'): Promise<void> {
-  await page.getByRole('navigation', { name: 'Console sections' }).getByRole('link', { name }).click();
-  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
-}
-
-/** Sends one prompt from the Playground and returns the request id the gateway answered with. */
-async function sendFromPlayground(page: Page, alias: string): Promise<{ behind: Locator; requestId: string }> {
-  await openTab(page, 'Playground');
-  // The tenant key lives in the view's state only, so it is gone after every tab switch (SPEC §14.6).
-  await page.getByLabel('Tenant key').fill(tenantKey);
-  await expect(page.getByText('key ok')).toBeVisible();
-  await expect(page.getByText(`Tenant ${tenantName}`)).toBeVisible();
-  // Only the two MockProvider aliases: nothing here can be routed to a real provider.
-  await expect(page.getByLabel('Alias').locator('option')).toHaveText(['local-fallback', 'mock']);
-
-  await page.getByLabel('Alias').selectOption(alias);
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('Write a haiku about rate limits.');
-  await page.getByRole('button', { name: 'Send' }).click();
-
-  await expect(page.getByRole('region', { name: 'Answer' })).toBeVisible();
-  const behind = page.getByRole('region', { name: 'Behind the scenes' });
-  // The log row's figures replace "…" once /admin/requests has answered.
-  await expect(behind.getByText(/^Headers: provider, model, attempts/)).toBeVisible();
-  const requestId = await behind.locator('.request-id').innerText();
-  expect(requestId).toMatch(/^[0-9a-f]{32}$/);
-  return { behind, requestId };
-}
-
-function fact(behind: Locator, label: string): Locator {
-  return behind
-    .locator('.fact')
-    .filter({ has: behind.page().locator('dt', { hasText: label }) })
-    .locator('dd');
+/** Sends one chat completion as a client would, through the Console's origin, and returns what Weir says about it. */
+async function sendChat(page: Page, alias: 'mock' | 'local-fallback'): Promise<Record<string, string>> {
+  const response = await page.request.post('/v1/chat/completions', {
+    headers: { Authorization: `Bearer ${tenantKey}` },
+    data: { model: alias, max_tokens: 16, messages: [{ role: 'user', content: 'Write a haiku about rate limits.' }] },
+  });
+  expect(response.status(), `a ${alias} request`).toBe(200);
+  const headers = response.headers();
+  expect(headers['x-weir-request-id']).toMatch(/^[0-9a-f]{32}$/);
+  return headers;
 }
 
 /** The Requests table's row for a request id (the Request cell carries the full id as its title). */
-async function requestRow(page: Page, requestId: string): Promise<Locator> {
-  await openTab(page, 'Requests');
-  const row = page.locator('tbody tr').filter({ has: page.locator(`[title="${requestId}"]`) });
+async function requestRow(page: Page, requestId: string | undefined): Promise<Locator> {
+  const row = page.locator('tbody tr').filter({ has: page.locator(`[title="${requestId ?? ''}"]`) });
   // The table polls every 2 s; the row is written before the response returns.
   await expect(row).toHaveCount(1);
   return row;
@@ -130,19 +106,7 @@ async function cell(page: Page, row: Locator, column: string): Promise<Locator> 
   return row.locator('td').nth(index);
 }
 
-async function chooseMode(page: Page, provider: 'mock' | 'mock-b', mode: string): Promise<void> {
-  await openTab(page, 'Chaos');
-  const card = page.getByRole('region', { name: provider, exact: true });
-  await card
-    .getByRole('group', { name: `Mode of ${provider}` })
-    .getByRole('button', { name: mode })
-    .click();
-  // Read back from the MockProvider after the switch (SPEC §14.4).
-  await expect(card.getByRole('button', { name: mode })).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.locator('.badge')).toHaveText(mode);
-}
-
-test('Console smoke: Playground request, its row, and a fallback switched on from Chaos', async ({ page, baseURL }) => {
+test('Console smoke: a served request and a fallback each show up as a row on Requests', async ({ page, baseURL }) => {
   // The browser talks to the Console's origin only; the dev server forwards /v1 and /admin to the gateway.
   const consoleOrigin = new URL(baseURL ?? '').origin;
   const foreign: string[] = [];
@@ -155,16 +119,14 @@ test('Console smoke: Playground request, its row, and a fallback switched on fro
   await page.goto('/');
   await page.getByLabel('Admin key').fill(adminKey);
   await page.getByRole('button', { name: 'Open Console' }).click();
-  await expect(page.getByText('Chaos available')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Requests' })).toBeVisible();
 
-  // 1. A served request from the Playground, and its row on the Requests tab.
-  const served = await sendFromPlayground(page, 'mock');
-  await expect(fact(served.behind, 'Status')).toHaveText('200');
-  await expect(fact(served.behind, 'Provider / model')).toContainText('mock');
-  await expect(fact(served.behind, 'Attempts')).toHaveText('1');
-  await expect(fact(served.behind, 'Fallback')).toHaveText('no');
+  // 1. A served request, and its row. The page stays open: the row arrives by polling.
+  const served = await sendChat(page, 'mock');
+  expect(served['x-weir-provider']).toBe('mock');
+  expect(served['x-weir-attempts']).toBe('1');
 
-  let row = await requestRow(page, served.requestId);
+  let row = await requestRow(page, served['x-weir-request-id']);
   await expect(await cell(page, row, 'Tenant')).toHaveText(tenantName);
   await expect(await cell(page, row, 'Alias')).toHaveText('mock');
   await expect(await cell(page, row, 'Outcome')).toHaveText('200');
@@ -172,23 +134,19 @@ test('Console smoke: Playground request, its row, and a fallback switched on fro
   await expect(await cell(page, row, 'Att.')).toHaveText('1');
   await expect(await cell(page, row, 'Fallback')).toHaveText('');
 
-  // 2. mock fails, local-fallback falls back to mock-b.
-  await chooseMode(page, 'mock', 'server_error');
-  const fellBack = await sendFromPlayground(page, 'local-fallback');
-  await expect(fact(fellBack.behind, 'Status')).toHaveText('200');
-  await expect(fact(fellBack.behind, 'Attempts')).toHaveText('2');
-  await expect(fact(fellBack.behind, 'Fallback')).toHaveText('fallback used');
-  await expect(fellBack.behind.getByText(/Weir fell back: mock-b answered on attempt 2/)).toBeVisible();
+  // 2. mock fails, local-fallback falls back to mock-b. afterEach sets mock back to ok.
+  await setMode(page, 'a', 'server_error');
+  const fellBack = await sendChat(page, 'local-fallback');
+  expect(fellBack['x-weir-provider']).toBe('mock-b');
+  expect(fellBack['x-weir-attempts']).toBe('2');
 
-  row = await requestRow(page, fellBack.requestId);
+  row = await requestRow(page, fellBack['x-weir-request-id']);
+  await expect(await cell(page, row, 'Tenant')).toHaveText(tenantName);
   await expect(await cell(page, row, 'Alias')).toHaveText('local-fallback');
   await expect(await cell(page, row, 'Outcome')).toHaveText('200');
   await expect((await cell(page, row, 'Provider')).locator('.provider > span').first()).toHaveText('mock-b');
   await expect(await cell(page, row, 'Att.')).toHaveText('2');
   await expect(await cell(page, row, 'Fallback')).toHaveText('fallback');
-
-  // 3. mock serves again.
-  await chooseMode(page, 'mock', 'ok');
 
   expect(foreign, 'requests to another origin').toEqual([]);
 });

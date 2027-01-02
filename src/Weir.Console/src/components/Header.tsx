@@ -5,8 +5,6 @@ import { Logo } from './Logo';
 const tabLabels: Record<Tab, string> = {
   requests: 'Requests',
   tenants: 'Tenants',
-  playground: 'Playground',
-  chaos: 'Chaos',
 };
 
 interface HeaderProps {
@@ -34,13 +32,9 @@ export function Header({ active, info, onSignOut }: HeaderProps) {
         </nav>
         <div className="topbar-status" aria-label="Gateway status">
           {info !== null && (
-            <>
-              {/* Information, not health: chaos being switchable is neutral (SPEC §14.7 color meaning). */}
-              <span className="badge badge-info">{info.chaosEnabled ? 'Chaos available' : 'Chaos off'}</span>
-              <span className={info.dashboardUrl !== null ? 'badge badge-ok' : 'badge badge-warning'}>
-                {info.dashboardUrl !== null ? 'Dashboard linked' : 'Dashboard not found'}
-              </span>
-            </>
+            <span className={info.dashboardUrl !== null ? 'badge badge-ok' : 'badge badge-warning'}>
+              {info.dashboardUrl !== null ? 'Dashboard linked' : 'Dashboard not found'}
+            </span>
           )}
         </div>
         <button className="button button-small" type="button" onClick={onSignOut}>

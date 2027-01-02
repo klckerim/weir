@@ -510,8 +510,7 @@ public sealed class BudgetEnforcementTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync();
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(ErrorBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadRequest, "invalid_request_error", "upstream_client_error");
         Assert.Equal(1, settleFailures.Total);
         Assert.Equal((0, gateway.Estimate(RequestBody)), await gateway.UsageAsync());
     }

@@ -8,9 +8,9 @@ namespace Weir.Gateway.Admin;
 
 /// <summary>
 /// <c>GET</c> / <c>POST /admin/chaos/mode</c> (SPEC §14.4, §14.5): reads and switches the mode of the configured
-/// MockProvider instances, so the Console never holds a control token. The token goes only from here to MockProvider:
+/// MockProvider instances with the admin key, for development, scripts and the smoke test. The control token goes only from here to MockProvider:
 /// never into a response, a log line or a trace attribute (the request URI is the only thing the client's telemetry
-/// records, and it carries no credential). Without a configured target these routes don't exist (404).
+/// records, and it carries no credential). In production, and without a configured target, these routes don't exist (404).
 /// </summary>
 public static partial class AdminChaos
 {
@@ -47,10 +47,11 @@ public static partial class AdminChaos
             .RemoveAllLoggers();
     }
 
-    public static RouteGroupBuilder MapAdminChaos(this RouteGroupBuilder admin, AdminOptions options)
+    public static RouteGroupBuilder MapAdminChaos(
+        this RouteGroupBuilder admin, AdminOptions options, IHostEnvironment environment)
     {
-        // Unconfigured (production): no route, so the group's catch-all answers 404.
-        if (!options.MockControl.IsEnabled)
+        // No route, so the group's catch-all answers 404. In production whatever is configured: a test tool has no place there.
+        if (environment.IsProduction() || !options.MockControl.IsEnabled)
         {
             return admin;
         }

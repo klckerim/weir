@@ -21,7 +21,7 @@ public sealed class AdminOptions
     /// <summary>The Aspire dashboard's base URL, for trace links in the Console; null if unknown.</summary>
     public string? DashboardUrl { get; set; }
 
-    /// <summary>MockProvider control targets for the chaos switch (SPEC §14.4). Unconfigured in production.</summary>
+    /// <summary>MockProvider control targets for the chaos switch (SPEC §14.4). Ignored in production.</summary>
     public MockControlOptions MockControl { get; set; } = new();
 
     public bool IsEnabled => !string.IsNullOrEmpty(ApiKey);
@@ -44,7 +44,7 @@ public sealed class MockControlOptions
     /// <summary>MockProvider refuses a shorter control token (<c>MockEndpoints.MinControlTokenLength</c>).</summary>
     public const int MinTokenLength = 16;
 
-    /// <summary>The only target names, in the order the Console lists them; <c>a</c> is the default.</summary>
+    /// <summary>The only target names, in the order <c>GET /admin/chaos/mode</c> lists them; <c>a</c> is the default.</summary>
     public static readonly IReadOnlyList<string> TargetNames = ["a", "b"];
 
     public Dictionary<string, MockControlTarget> Targets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -58,7 +58,7 @@ public sealed class MockControlOptions
             .Where(t => t.Target is { IsConfigured: true })
             .Select(t => (t.Name, t.Target!))];
 
-    /// <summary>Whether <c>/admin/chaos/*</c> exists: at least one configured target.</summary>
+    /// <summary>At least one configured target: without one <c>/admin/chaos/*</c> doesn't exist.</summary>
     public bool IsEnabled => Configured.Count > 0;
 }
 
@@ -112,8 +112,8 @@ public sealed class AdminOptionsValidator : IValidateOptions<AdminOptions>
     }
 
     /// <summary>
-    /// The chaos targets (SPEC §14.4). A half-configured target fails rather than silently disappearing from the
-    /// chaos panel, and the token, which always goes along, never travels in clear text off the machine.
+    /// The chaos targets (SPEC §14.4). A half-configured target fails rather than silently disappearing from
+    /// <c>/admin/chaos</c>, and the token, which always goes along, never travels in clear text off the machine.
     /// </summary>
     private static List<string> ValidateMockControl(MockControlOptions mockControl)
     {

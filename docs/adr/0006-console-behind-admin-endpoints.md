@@ -1,6 +1,10 @@
 # ADR-0006: Weir Console as a SPA over the gateway's /admin endpoints, with a separate admin key
 
-Status: Accepted · Date: 2026-12-24
+Status: Accepted · Date: 2026-12-24 · Amended 2027-01-02
+
+> **Amended 2027-01-02 (owner):** the Playground and Chaos screens were removed. The Console is about what requests cost; sending chats and switching faults are test tools.
+> - Decision 2 still holds (no token or cost headers on `/v1`), but nothing in the Console needs the lookup any more.
+> - Decision 4 still holds for `/admin/chaos/mode`, now used by people with curl and by the smoke test only. New: it answers 404 in the `Production` environment even when targets are configured.
 
 ## Context
 

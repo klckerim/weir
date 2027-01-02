@@ -75,7 +75,8 @@ public sealed class LogExportAuditTests(PostgresFixture postgres)
             && r.Level == LogLevel.Error && r.Text.Contains("relation \"daily_usage\" does not exist", StringComparison.Ordinal));
         Assert.Contains(records, r => r.Category.EndsWith("ChatCompletionHandler", StringComparison.Ordinal)
             && r.Text.Contains("isn't a JSON object", StringComparison.Ordinal));
-        Assert.Contains(records, r => r.Category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
+        // The provider clients have no loggers of their own: those would log exceptions that quote the provider (SPEC §5.7).
+        Assert.DoesNotContain(records, r => r.Category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
     }
 
     [Fact]

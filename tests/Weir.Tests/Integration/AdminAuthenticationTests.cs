@@ -39,34 +39,27 @@ public sealed class AdminAuthenticationTests(PostgresFixture postgres)
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(CancellationToken));
-        Assert.Equal(
-            ["chaosEnabled", "dashboardUrl"],
-            body.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["dashboardUrl"], body.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal("https://localhost:17000", body.RootElement.GetProperty("dashboardUrl").GetString());
-        Assert.False(body.RootElement.GetProperty("chaosEnabled").GetBoolean());
     }
 
     [Fact]
-    public async Task Admin_info_reports_chaos_enabled_when_a_mock_control_target_is_configured()
+    public async Task Admin_info_without_a_dashboard_address_returns_null()
     {
-        var settings = Settings();
-        settings["Weir:Admin:MockControl:Targets:a:BaseUrl"] = "http://localhost:5090";
-        settings["Weir:Admin:MockControl:Targets:a:Token"] = "mock-control-token";
-        await using var app = new WeirAppFactory(WeirAppFactory.UnreachableDatabase, settings);
+        await using var app = new WeirAppFactory(WeirAppFactory.UnreachableDatabase, Settings());
         using var client = ClientWithKey(app, AdminKey);
 
         using var response = await client.GetAsync("/admin/info", CancellationToken);
 
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(CancellationToken));
         Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("dashboardUrl").ValueKind);
-        Assert.True(body.RootElement.GetProperty("chaosEnabled").GetBoolean());
     }
 
     [Fact]
     public void Half_configured_mock_control_target_fails_at_startup()
     {
-        // Since SPEC v0.29 (Console step 5): a target with a BaseUrl but no Token would silently drop out of the chaos
-        // panel, so the gateway refuses to start instead.
+        // Since SPEC v0.29 (Console step 5): a target with a BaseUrl but no Token would silently drop out of
+        // /admin/chaos, so the gateway refuses to start instead.
         var settings = Settings();
         settings["Weir:Admin:MockControl:Targets:a:BaseUrl"] = "http://localhost:5090";
         using var app = new WeirAppFactory(WeirAppFactory.UnreachableDatabase, settings);

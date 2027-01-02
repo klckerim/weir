@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react';
 import { AdminKeyRejectedError, fetchAdminInfo, isAbort, type AdminInfo } from '../api/admin';
 import { AdminSession, useAdminCall } from '../api/AdminSession';
 import { useHashTab, type Tab } from '../hooks/useHashTab';
-import { ChaosView } from './ChaosView';
 import { Header } from './Header';
-import { PlaygroundView } from './PlaygroundView';
 import { RequestsView } from './RequestsView';
 import { TenantsView } from './TenantsView';
 
@@ -69,9 +67,5 @@ function TabPanel({ tab, info }: { tab: Tab; info: AdminInfo }) {
       return <RequestsView dashboardUrl={info.dashboardUrl} />;
     case 'tenants':
       return <TenantsView />;
-    case 'playground':
-      return <PlaygroundView dashboardUrl={info.dashboardUrl} chaosEnabled={info.chaosEnabled} />;
-    case 'chaos':
-      return <ChaosView chaosEnabled={info.chaosEnabled} />;
   }
 }
