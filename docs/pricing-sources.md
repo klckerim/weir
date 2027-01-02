@@ -104,9 +104,10 @@ Every request had `max_completion_tokens` 4,096. "Estimated" is Weir's prompt es
 | 32108 | 200 | 1,742 | 1,105 | 1.58 | 5,201 |
 | 32109 | **413** | 10,857 | 6,646 if the cap is in "Requested" | 1.63 | 10,742 |
 | 32110 | **413** | 10,871 | 6,646 if the cap is in "Requested" | 1.64 | 10,742 |
+| 32111 (`b7048f48`) | **200** | 10,885 | 6,742 | 1.61 | **10,838** |
 
 - The message belongs to one of the last two rows; which one isn't known. Their prompts differ by about 10 tokens, so it makes no difference here.
-- **Reading: Requested = prompt + completion cap**, checked per request against the minute quota. The ratio is 3 to 4 % above the chat's other requests. Without the cap, 10,742 prompt tokens would need an estimate of at least about 16,000.
-- The repeat 101 seconds later was refused too, so waiting doesn't help: the chat itself is too large for the plan.
-- With the default cap that leaves about 3,900 prompt tokens per request.
-- **Against it:** on 2026-12-26 a request to `gpt-oss-20b` with a cap of 20,000 got a `200` on the same plan (ADR-0008, measurement 3). One request to `gpt-oss-120b` with a short prompt and a cap above 8,000 would settle it.
+- **Not settled: whether "Requested" is prompt + completion cap.** Without the cap, 10,742 prompt tokens would need an estimate of at least about 16,000, so something is added to the prompt. With it, the ratio is 1 to 4 % above the chat's other requests.
+- **Counterexample:** 32111 is the next message of the same chat, 30 minutes later on the same model. Prompt + cap was 10,838, more than the 10,742 that were refused, and Groq answered `200`. Earlier, on 2026-12-26, a request to `gpt-oss-20b` with a cap of 20,000 got a `200` too (ADR-0008, measurement 3).
+- **A possible explanation:** tokens served from Groq's prompt cache may not count toward the quota. 32111 repeats the prompt of the two refused requests, so most of it could have been cached. Not checked: Weir doesn't log cached tokens.
+- The repeat 101 seconds after the first 413 was refused too; the one after 30 minutes wasn't. So a 413 here doesn't mean that the chat can never go to Groq again.

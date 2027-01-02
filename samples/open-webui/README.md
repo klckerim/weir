@@ -52,7 +52,7 @@ Open WebUI adds its own tool definitions to every chat sent from its UI. With th
 
 Avatar → **Settings** → **Models** (admin section) → the model → **Capabilities** → **Builtin Tools**: off → **Save**. Do it for each alias you use. The same messages then reserve about 4,300 to 4,900 tokens, most of it for the answer (next section).
 
-A long chat reaches the same limit without tools, at about 3,900 tokens of history: Groq seems to count the 4,096 tokens reserved for the answer too (docs/pricing-sources.md). From then on the alias's next provider answers, Gemini for `fast` and `writer`. A new chat, or a smaller **max_tokens** (next section), goes back to Groq.
+A long chat can reach the same limit without tools: chats with about 6,700 tokens of history were refused twice and accepted once. How Groq sizes a request isn't settled (docs/pricing-sources.md). When it refuses, the alias's next provider answers, Gemini for `fast` and `writer`. A new chat goes back to Groq; a smaller **max_tokens** (next section) may too.
 
 ## How large a budget it needs
 

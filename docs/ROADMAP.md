@@ -70,13 +70,13 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is done: the owner tried it in Open WebUI with Groq and approved it (2027-01-02). A2a.1, the fallback on a provider's 413, is built and waits for the owner. Next: A2b.**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a and A2a.1, the fallback on a provider's 413, are done: the owner tried both in Open WebUI with real providers and approved them (2027-01-02). A2b is in progress.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
-| A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Built** (2027-01-02); the owner tries it |
+| A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
 | A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 

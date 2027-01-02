@@ -76,12 +76,12 @@ If the cap were deducted, B would have been refused. Groq admits a request on a 
 
 The same account is limited to 10 requests per minute and 100 per day per model. Open WebUI sends several requests per chat message, so on this plan the daily request count runs out long before the tokens do.
 
-**Observed afterwards (2027-01-02): for a single request, Groq seems to add the cap to the prompt.** Two messages of a long chat on `gpt-oss-120b`, sent with the default cap, got `413`: `Request too large … tokens per minute (TPM): Limit 8000, Requested 10742`. Groq doesn't say how it gets 10,742, and no request was spent on finding out. What the log rows say (details: `docs/pricing-sources.md`):
-- It can't be the prompt alone. Weir estimated the two prompts at 10,857 and 10,871, and the estimate is at least 1.5 times the real text, so they had at most about 7,250 tokens.
-- 10,742 − 4,096 = 6,646 tokens of prompt fits: the same chat's earlier requests predict about 6,850 (3 % more).
-- **It doesn't agree with the first row above**, a cap of 20,000 that got a `200`. That was `gpt-oss-20b`, a week earlier. No request to `gpt-oss-120b` with a cap above the quota was measured. Whether the models differ or Groq changed something is unknown.
+**Not settled: whether Groq adds the cap to the prompt when it sizes a single request (2027-01-02).** Two messages of a long chat on `gpt-oss-120b`, sent with the default cap, got `413`: `Request too large … tokens per minute (TPM): Limit 8000, Requested 10742`. Groq doesn't say how it gets 10,742, and no request was spent on finding out. The log rows speak for both sides (details: `docs/pricing-sources.md`):
+- **For it:** the prompts alone can't be 10,742 tokens. The same chat's other requests put them at about 6,750, and with the cap of 4,096 that is about 10,850, 1 % more than Groq's number.
+- **Against it:** the chat's next message, `b7048f48`, half an hour later on the same model, had 6,742 prompt tokens and the same cap, 10,838 together. Groq answered `200`. So did it for a cap of 20,000 in the first row above (`gpt-oss-20b`, a week earlier).
+- **A possible explanation:** tokens Groq serves from its prompt cache may not count toward the quota, and `b7048f48` repeats the prompt of the two refused requests. Not checked: Weir doesn't log cached tokens.
 
-If it holds, the sentence "the quota doesn't limit the size of the cap" is true for the quota over time, but not for one request: with the default cap, a prompt over about 3,900 tokens doesn't fit Groq's free plan. The decision stays as it is. Weir falls back on a 413 (SPEC §5.5), and a smaller `max_tokens` leaves more room for the prompt.
+Nothing in Weir depends on the answer. It falls back on a 413 (SPEC §5.5), and a smaller `max_tokens` can only help.
 
 ### 4. Reasoning tokens count against the cap on both providers
 
