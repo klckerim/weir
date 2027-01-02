@@ -1,7 +1,9 @@
 # Progress
 
 ## Last session
-2027-01-02 (18) — **C1 closed: PR #11 merged by the owner (`2cc4d8b`).** A2 started on `feat/streaming` with A2.0 only, the manual streaming smoke test; no gateway code. The owner ran `scripts/stream-smoke.sh` against Groq and Gemini (results: `docs/pricing-sources.md`); ADR-0007 is rewritten with them and **accepted by the owner**, with three decisions: `StreamMaxSeconds` 600; a finished answer (every choice has its `finish_reason`, and usage has come) is settled at its usage even without `[DONE]`; `MaxStreamEventBytes` moves into A2a. The test lists for A2a and A2b are in `docs/ROADMAP.md`. **Next: A2a, red tests first.**
+2027-01-02 (19) — **A2a, normal streams: built on `feat/streaming`, waiting for the owner's trial in Open WebUI.** `stream: true` works for real providers (ADR-0007, points 1 to 7 and 15 without the column): own SSE reader with `MaxStreamEventBytes` (1 MiB), commit at the first usable event, events forwarded unchanged, the last usage settled and logged before `[DONE]`. Until A2b every break settles the reservation and the stream simply ends. `stream_not_supported` is gone. SPEC v0.41, sample README updated. Tests red first (83 of 83), then green; 9 mutations all caught. Code and security review: no blocking findings, the small ones fixed. Checked on real Kestrel and PostgreSQL with a local SSE server; no real provider was called. **Next: the owner tries it, then A2b.**
+
+Before that: 2027-01-02 (18) — **C1 closed: PR #11 merged by the owner (`2cc4d8b`).** A2 started on `feat/streaming` with A2.0 only, the manual streaming smoke test; no gateway code. The owner ran `scripts/stream-smoke.sh` against Groq and Gemini (results: `docs/pricing-sources.md`); ADR-0007 is rewritten with them and **accepted by the owner**, with three decisions: `StreamMaxSeconds` 600; a finished answer (every choice has its `finish_reason`, and usage has come) is settled at its usage even without `[DONE]`; `MaxStreamEventBytes` moves into A2a. The test lists for A2a and A2b are in `docs/ROADMAP.md`. **Next: A2a, red tests first.**
 
 Before that: 2027-01-01 (17) — **C1 approved by the owner** after trying it in Open WebUI with a real provider. Decisions: the prompt formula is frozen; Gemini's tokenizer comes before keys go to untrusted people; `$ref` stays refused, now with an error that says why and what to do; the invalid UTF-8 → 500 bug belongs to E's 400 mapping. `seed-console.sh --inflight` and `demo.sh` run again, green. PR opened; the owner merges.
 
@@ -111,7 +113,11 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). **Next step: A2a**, starting with the red tests listed in `docs/ROADMAP.md`; then stop, the owner tries it in Open WebUI. Then A2b (stop again) and A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02). No gateway code yet.
+- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a built, **waiting for the owner's trial in Open WebUI**. Then A2b (stop again) and A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02).
+  - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
+  - Until A2b a stream has no time limit after its first event: a silent provider holds the request and its slot until the client leaves.
+  - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
+  - MockProvider doesn't stream: `stream: true` on `mock` → 502 and a settled reservation.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
   - The migration `AddRequestLogFinishReason` adds one nullable column; it runs when the gateway starts.
   - Requests with images, audio, files, `extra_body`, provider-run tools, unknown fields or `$ref` in a schema now get 400 (they went through before). List and measured cost: ADR-0008.
@@ -232,6 +238,7 @@ Step 4 risk resolved: the AppHost passes the dashboard URL reliably (environment
 10. Delivery (last, after the demo and the Console; target per ADR-0005) — 10.1 Dockerfile · 10.2 deploy workflow, probes, shutdown grace (AC 18) · 10.3 README, live `curl` (AC 19, 20)
 
 ## Open questions
+- Should MockProvider learn to stream (ROADMAP A2)? Without it, streaming can only be tried locally with a real provider, and A2b's breaks can't be shown in the chaos panel.
 - C1's open questions (Gemini's tokenizer, `$ref`, invalid UTF-8 → 500) were decided on 2027-01-01 and moved to `docs/ROADMAP.md`.
 - **(2026-12-26, Open WebUI trial) Evidence for C1:** 6 of the 13 `fast` requests without a completion limit used more tokens than they had reserved (up to 1,065 against 834). `owui-low` ended at 1,458 of 1,500: its last request reserved 852 and used 886, so it stayed under the limit by 42 tokens of luck.
 - **(2026-12-26, Open WebUI trial) Tool definitions are over-reserved about 5 times:** they count by UTF-8 bytes (SPEC §5.4), so a chat with Open WebUI's built-in tools reserved ~41,900 tokens where Groq counted 8,504. Safe for the limit, but a tenant with a small daily limit gets 400 for every such chat. Option: count the JSON with the tokenizer like text. **Decided (user, 2026-12-26): stays for now, it errs in the safe direction** (ROADMAP, "Known and accepted for now").

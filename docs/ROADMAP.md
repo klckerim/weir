@@ -70,12 +70,12 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **Next: A2a, starting with its red tests.**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is built and waits for the owner's trial in Open WebUI; A2b starts after the approval.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
-| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | The owner tries it in Open WebUI |
+| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Built** (2027-01-02); the owner tries it in Open WebUI |
 | A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
@@ -129,6 +129,10 @@ SSE parser (unit)
 
 Two existing tests expect `stream_not_supported` and change: `Streaming_request_returns_400_stream_not_supported` and a case in `BudgetEnforcementTests`.
 
+Added while building: a malformed usage doesn't replace an earlier one; `finish_reason` over several choices; a 2xx without a usable first event → 502; no first event within the attempt timeout; `Content_in_a_broken_chunk_header_is_never_logged` (.NET quotes the broken line in its exception, also without streaming).
+
+**How A2a handles what A2b will change:** a 2xx that fails before its first event is a `502 upstream_invalid_response` without fallback, as without streaming. A break after the first event ends the stream without `[DONE]`, settles the reservation and is logged with status 200 and `upstream_unavailable` or `upstream_invalid_response`; a client that left gets 499 / `client_disconnected`.
+
 **A2b tests** (first list from ADR-0007; reviewed with the owner when A2b starts)
 
 1. `First_event_error_settles_the_first_reservation_and_falls_back_with_a_new_one` (owner, 2027-01-02): both amounts are in `used_tokens`, `attempts` is 2, one log row.
@@ -144,6 +148,10 @@ Two existing tests expect `stream_not_supported` and change: `Streaming_request_
 11. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client.
 12. `Silent_stream_is_cut_after_the_idle_timeout`, `Endless_stream_is_cut_after_the_maximum_time`
 13. `Break_after_the_first_event_counts_as_a_breaker_failure`; a client disconnect doesn't.
+
+To look at when A2b starts (from the A2a reviews):
+- .NET may go on reading a response that is disposed half-read (up to 1 MiB or 2 s) before it closes the connection, when no read is pending at that moment. "Cancelled at once" (ADR-0007, point 11) needs a test with the real handler.
+- An error that isn't a top-level `error` object (`event: error`, or a chunk without `choices`) counts as part of the answer and would be forwarded. Not seen at either provider.
 
 ## C2 — Budget in micro-USD, per day or month
 
