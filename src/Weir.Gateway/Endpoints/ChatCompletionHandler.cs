@@ -418,7 +418,9 @@ public sealed partial class ChatCompletionHandler(
     {
         if (result.Response is not { } upstream)
         {
-            LogUpstreamFailed(logger, result.Error, target.Provider, result.TimedOut, result.RequestSent);
+            LogUpstreamFailed(
+                logger, target.Provider, result.TimedOut, result.RequestSent,
+                result.Error is { } error ? ProviderForwarder.DescribeReadFailure(error) : "no error");
             return (AttemptDecision.ForNoResponse(result.RequestSent), null, null);
         }
 
@@ -428,7 +430,7 @@ public sealed partial class ChatCompletionHandler(
         {
             null when result.Stream is not null => ResponseBody.JsonObject, // its first event is one
             null => result.MissingBody!.Value,
-            // A non-2xx body's shape doesn't change the decision; only whether there is one to pass on.
+            // A non-2xx body's shape doesn't change the decision; only whether it arrived whole.
             _ when upstream.StatusCode is < 200 or >= 300 => ResponseBody.Other,
             var bytes => ProviderUsage.TryRead(bytes, out reported, out finishReason) ? ResponseBody.JsonObject : ResponseBody.Other,
         };
@@ -763,9 +765,9 @@ public sealed partial class ChatCompletionHandler(
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Upstream call to {Provider} got no response (timed out: {TimedOut}, request sent: {RequestSent})")]
+        Message = "Upstream call to {Provider} got no response (timed out: {TimedOut}, request sent: {RequestSent}, {Reason})")]
     private static partial void LogUpstreamFailed(
-        ILogger logger, Exception? exception, string provider, bool timedOut, bool requestSent);
+        ILogger logger, string provider, bool timedOut, bool requestSent, string reason);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
@@ -786,7 +788,7 @@ public sealed partial class ChatCompletionHandler(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode}")]
     private static partial void LogUpstreamStatus(ILogger logger, string provider, int statusCode);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode} with a body that isn't a JSON object")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode} with a body that isn't a JSON object or reports an error")]
     private static partial void LogUpstreamInvalidResponse(ILogger logger, string provider, int statusCode);
 
     [LoggerMessage(

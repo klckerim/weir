@@ -75,9 +75,8 @@ public sealed class StreamLifecycleTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync(StreamSamples.Request);
 
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
-        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        Assert.Equal(TooLargeBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(
+            response, HttpStatusCode.RequestEntityTooLarge, "invalid_request_error", "upstream_client_error");
         Assert.Single(secondary.Requests);
         Assert.Equal((0, 0), await gateway.UsageAsync());
         var row = Assert.Single(await gateway.LogRowsAsync());
@@ -95,9 +94,7 @@ public sealed class StreamLifecycleTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync(StreamSamples.Request);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        Assert.Equal(Error, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadRequest, "invalid_request_error", "upstream_client_error");
         Assert.Empty(secondary.Requests);
         Assert.Equal((0, 0), await gateway.UsageAsync());
     }

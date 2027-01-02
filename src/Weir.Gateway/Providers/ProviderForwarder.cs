@@ -15,7 +15,7 @@ using Weir.Gateway.Usage;
 namespace Weir.Gateway.Providers;
 
 /// <summary>
-/// A provider's response. <see cref="Body"/> is kept as bytes so it can be returned unchanged; null when it couldn't
+/// A provider's response. <see cref="Body"/> is kept as bytes so a 2xx can be returned unchanged; null when it couldn't
 /// be read (larger than <c>MaxResponseBodyBytes</c>, or the read failed).
 /// </summary>
 public sealed record UpstreamResponse(int StatusCode, string? ContentType, RetryConditionHeaderValue? RetryAfter, byte[]? Body);
@@ -370,8 +370,8 @@ public sealed class ProviderForwarder(
     }
 
     /// <summary>
-    /// A failed read for the log: its kind, never its message. .NET quotes an invalid chunk header in the message, and with
-    /// broken framing that is the answer's text (CLAUDE.md: never log content).
+    /// A failed call or read for the log: its kind, never its message. .NET quotes an invalid status line, header or chunk
+    /// header in the message: the provider's text, and with broken framing the answer's (CLAUDE.md: never log either).
     /// </summary>
     internal static string DescribeReadFailure(Exception exception) => exception switch
     {

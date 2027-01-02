@@ -39,6 +39,7 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
         Reset,
         ErrorEvent,
         NamedErrorEvent,
+        GroqErrorEvent,
         NotJson,
         TooLarge,
         Silence,
@@ -222,6 +223,7 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
     [Theory]
     [InlineData(Break.ErrorEvent)]
     [InlineData(Break.NamedErrorEvent)]
+    [InlineData(Break.GroqErrorEvent)]
     public async Task Provider_error_event_is_never_forwarded(Break kind)
     {
         await using var run = await StartAsync();
@@ -582,6 +584,9 @@ public sealed class StreamBreakTests(PostgresFixture postgres)
                     break;
                 case Break.ErrorEvent:
                     await stream.SendAsync(StreamSamples.Error);
+                    break;
+                case Break.GroqErrorEvent:
+                    await stream.SendAsync(StreamSamples.GroqError);
                     break;
                 case Break.NamedErrorEvent:
                     await stream.SendRawAsync("event: error\ndata: {\"message\":\"Rate limit reached in organization org_secret\"}\n\n");

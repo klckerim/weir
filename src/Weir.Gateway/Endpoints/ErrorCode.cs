@@ -4,7 +4,7 @@ namespace Weir.Gateway.Endpoints;
 
 /// <summary>
 /// Every error code Weir answers with or writes to <c>request_log.error_code</c>: SPEC §5.1's codes, plus the log-only
-/// <see cref="UpstreamClientError"/> and <see cref="ClientDisconnected"/> (§5.6). The only source of these strings:
+/// <see cref="ClientDisconnected"/> (§5.6). The only source of these strings:
 /// <see cref="ApiError"/>, <see cref="OpenAiErrors"/> and the usage log take an <see cref="ErrorCode"/>, not a string,
 /// so a code that is not defined here doesn't compile, and <c>GET /admin/requests</c> accepts exactly <see cref="All"/>.
 /// </summary>
@@ -32,8 +32,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode ServiceUnavailable = Define("service_unavailable");
 
     /// <summary>
-    /// The log's code for a provider 4xx passed through to the client. Weir's constant, never the provider's code
-    /// (SPEC §5.6).
+    /// The provider refused the request itself (a 4xx, SPEC §5.5), for the client and the log. Weir's constant, never the
+    /// provider's code.
     /// </summary>
     public static readonly ErrorCode UpstreamClientError = Define("upstream_client_error");
 

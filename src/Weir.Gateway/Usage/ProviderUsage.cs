@@ -87,7 +87,8 @@ public static class ProviderUsage
     /// </param>
     /// <param name="finishReason">Why the answer ended, if it is one of <see cref="FinishReasons"/>' values.</param>
     /// <returns>
-    /// False when the body isn't a JSON object at all: a 2xx like that is <c>upstream_invalid_response</c> (SPEC §5.1).
+    /// False when the body isn't an answer: no JSON object, or one that reports an error (<see cref="ReportsError"/>). A 2xx
+    /// like that is <c>upstream_invalid_response</c> (SPEC §5.1).
     /// A leading UTF-8 BOM is allowed; an object nested deeper than <see cref="JsonDocumentOptions.MaxDepth"/>'s default
     /// (64) counts as invalid, which no real completion is.
     /// </returns>
@@ -109,13 +110,13 @@ public static class ProviderUsage
         {
             // Rare: tell a body with a duplicate key, or with a name that isn't text ("\ud800", which the duplicate check
             // throws on), from one that isn't JSON at all. The first two are still an answer, with unknown usage.
-            return IsJsonObject(responseBody);
+            return IsAnswer(responseBody);
         }
 
         using (document)
         {
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (root.ValueKind != JsonValueKind.Object || ReportsError(root))
             {
                 return false;
             }
@@ -151,12 +152,49 @@ public static class ProviderUsage
         return new BilledTokens(prompt, actual - prompt);
     }
 
-    private static bool IsJsonObject(ReadOnlyMemory<byte> responseBody)
+    /// <summary>
+    /// The provider reports an error, whatever else is there and whatever its status says. Never forwarded: its text can
+    /// name the operator's organization. Two places: <c>error</c>, and <c>x_groq.error</c>, where Groq says why it stopped a
+    /// stream early.
+    /// </summary>
+    internal static bool ReportsError(JsonElement root)
+    {
+        // Not TryGetProperty: it throws on the first name that isn't text ("\ud800") and would hide an error next to it.
+        foreach (var property in root.EnumerateObject())
+        {
+            if (IsError(property)
+                || (property.Value.ValueKind == JsonValueKind.Object
+                    && IsNamed(property, "x_groq"u8)
+                    && property.Value.EnumerateObject().Any(IsError)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsError(JsonProperty property) =>
+        property.Value.ValueKind != JsonValueKind.Null && IsNamed(property, "error"u8);
+
+    private static bool IsNamed(JsonProperty property, ReadOnlySpan<byte> name)
+    {
+        try
+        {
+            return property.NameEquals(name);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAnswer(ReadOnlyMemory<byte> responseBody)
     {
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            return document.RootElement.ValueKind == JsonValueKind.Object;
+            return document.RootElement.ValueKind == JsonValueKind.Object && !ReportsError(document.RootElement);
         }
         catch (JsonException)
         {

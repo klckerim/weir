@@ -70,7 +70,7 @@ public readonly record struct StreamChunk(
                 return new StreamChunk(data, StreamChunkKind.Unusable);
             }
 
-            if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+            if (ProviderUsage.ReportsError(root))
             {
                 return new StreamChunk(data, StreamChunkKind.Error);
             }

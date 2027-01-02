@@ -99,6 +99,9 @@ public static class ProviderClients
                     };
                     configure?.Invoke(handler);
                     return handler;
-                });
+                })
+                // They log a failed call's exception whole, and .NET quotes a malformed status line or header in its message:
+                // the provider's text (SPEC §5.1). Weir's own log line and the HttpClient trace say what happened.
+                .RemoveAllLoggers();
     }
 }

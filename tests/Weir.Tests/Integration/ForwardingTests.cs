@@ -99,7 +99,7 @@ public sealed class ForwardingTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Provider_client_error_is_passed_through_with_retry_after_and_weir_headers()
+    public async Task Provider_client_error_keeps_its_status_and_retry_after_and_gets_weir_headers()
     {
         const string ErrorBody = """{"error":{"message":"context too long","type":"invalid_request_error","code":"context_length_exceeded"}}""";
         var primary = new FakeProvider().RespondWith(_ =>
@@ -112,8 +112,7 @@ public sealed class ForwardingTests(PostgresFixture postgres)
 
         using var response = await gateway.PostAsync();
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(ErrorBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadRequest, "invalid_request_error", "upstream_client_error");
         Assert.Equal(TimeSpan.FromSeconds(7), response.Headers.RetryAfter?.Delta);
         Assert.Equal("primary", Single(response, "x-weir-provider"));
     }
@@ -135,7 +134,7 @@ public sealed class ForwardingTests(PostgresFixture postgres)
 
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.BadRequest)] // nothing to pass through, so an attempt failure
+    [InlineData(HttpStatusCode.BadRequest)] // a refusal that didn't arrive whole is an attempt failure
     public async Task Failure_response_over_the_size_limit_falls_back(HttpStatusCode status)
     {
         var primary = new FakeProvider().RespondWith(status, $$"""{"padding":"{{new string('x', 4_000)}}"}""");
@@ -167,7 +166,7 @@ public sealed class ForwardingTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Provider_client_error_that_is_not_json_is_wrapped_in_the_openai_shape()
+    public async Task Provider_client_error_that_is_not_json_gets_the_same_error()
     {
         var primary = new FakeProvider().RespondWith(HttpStatusCode.UnprocessableEntity, "bad things happened", "text/plain");
         await using var gateway = await StartAsync(primary);

@@ -31,7 +31,7 @@ public sealed class AttemptDecisionTests
     [InlineData(503, ResponseBody.TooLarge, Fallback, Release, true, false)]
     [InlineData(500, ResponseBody.ReadFailed, Fallback, Release, true, false)]
     [InlineData(599, ResponseBody.Other, Fallback, Release, true, false)]
-    // 401, 402, 403, 407: our key, account or proxy; counted by the breaker, never passed through.
+    // 401, 402, 403, 407: our key, account or proxy; counted by the breaker, the client never sees the status.
     // 404 and 3xx: our model id or BaseUrl; not counted.
     [InlineData(401, ResponseBody.JsonObject, Fallback, Release, true, true)]
     [InlineData(402, ResponseBody.JsonObject, Fallback, Release, true, true)]
@@ -41,7 +41,7 @@ public sealed class AttemptDecisionTests
     [InlineData(301, ResponseBody.Other, Fallback, Release, false, true)]
     [InlineData(302, ResponseBody.TooLarge, Fallback, Release, false, true)]
     [InlineData(307, ResponseBody.JsonObject, Fallback, Release, false, true)]
-    // Any other 4xx blames the request: passed through, released, no fallback, not a breaker failure.
+    // Any other 4xx blames the request: its status is returned, released, no fallback, not a breaker failure.
     [InlineData(400, ResponseBody.JsonObject, Return, Release, false, false)]
     [InlineData(422, ResponseBody.JsonObject, Return, Release, false, false)]
     // 413: this request is too large for this provider; another may take it, and the provider is healthy.
