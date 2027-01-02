@@ -1,7 +1,8 @@
 # Weir Console
 
-The operator console (SPEC §14): React + Vite under the AppHost on `http://localhost:5070`. It talks only to the
-gateway (`/admin/*` with the admin key, `/v1/*` from the Playground with a tenant key).
+The operator console (SPEC §14): React + Vite under the AppHost on `http://localhost:5070`, with two screens, Requests
+and Tenants. It only reads, from the gateway's `/admin/*` with the admin key. It sends no chat requests and switches
+nothing.
 
 ## Open it
 
@@ -63,38 +64,59 @@ How it works:
 
 Budgets reset at UTC midnight; run the script again on another day.
 
-## Playground
+## See a fallback or an error on Requests
 
-Needs a tenant key. The seed script's keys can't be reused (it never prints them and the database keeps only a hash),
-so create a tenant for the Playground with both local aliases:
+Requests come from a client (Open WebUI, curl), and MockProvider's modes are switched with the admin key through
+`/admin/chaos/mode`. That endpoint exists under the AppHost; in production it answers 404 (SPEC §14.4). No real
+provider is called below.
+
+Create a tenant with both local aliases. Names stay taken after deactivation, so this one carries the time:
 
 ```sh
+TENANT="try-$(date +%s)"
 PGPW="$(dotnet dnx --yes aspire.cli@17.0.2 -- secret get Parameters:postgres-password \
   --environment Production --apphost src/Weir.AppHost/Weir.AppHost.csproj 2>/dev/null)"
-ConnectionStrings__weir="Host=localhost;Port=55432;Database=weir;Username=postgres;Password=$PGPW" \
-  dotnet run -v q --project src/Weir.Gateway -- tenants create --name playground --daily-limit 200000 --rpm 60 \
-  --aliases mock,local-fallback
+KEY="$(ConnectionStrings__weir="Host=localhost;Port=55432;Database=weir;Username=postgres;Password=$PGPW" \
+  dotnet run -v q --project src/Weir.Gateway -- tenants create --name "$TENANT" --daily-limit 200000 --rpm 60 \
+  --aliases mock,local-fallback)"
 ```
 
-Paste the printed `wr_…` key on the
-Playground tab. It lives in the page's state only: a reload forgets it.
+Two helpers:
 
-- **Served:** alias `mock`, any prompt.
-- **Fallback:** Chaos → `mock` to `server_error`, send with `local-fallback`: `mock-b` answers after 2 attempts.
-- **502:** the same chaos setting, sent with `mock` (no second target). Set `mock` back to `ok` afterwards.
-- **A broken stream:** Chaos → `mock` to `stream_break` or `stream_silence`. The Playground doesn't stream, so send the message from
-  a streaming client (Open WebUI, or curl with `"stream": true`). Its row on Requests is a 200 with `stream_interrupted`.
-- **429s:** a tenant with `--daily-limit 700 --rpm 3`. Checking the key calls `/v1/models`, which counts against the
-  RPM, so the third quick send is `rate_limited` (Retry-After about 20 s). Wait, then send again until the budget runs
-  out: each send reserves about 630 tokens (the Playground's answer cap of 512 + the prompt) and bills 30, so below
-  ~630 left the answer is `budget_exceeded`.
-- Deactivate test tenants afterwards: `tenants deactivate --name <name>`.
+- `mode <mode> [a|b]` switches a MockProvider: `a` (default) is `mock`, `b` is `mock-b`. Modes: `ok`, `rate_limited`,
+  `server_error`, `slow`, `hang`, `stream_break`, `stream_silence`.
+- `ask <alias> [true]` sends a request to `mock` or `local-fallback`; `true` asks for a stream.
+
+```sh
+ADMIN_KEY="$(dotnet dnx --yes aspire.cli@17.0.2 -- secret get Parameters:admin-api-key \
+  --environment Production --apphost src/Weir.AppHost/Weir.AppHost.csproj 2>/dev/null)"
+
+mode() {
+  printf 'Authorization: Bearer %s\n' "$ADMIN_KEY" | curl -sS -H @- -o /dev/null -w '%{http_code}\n' \
+    http://localhost:5080/admin/chaos/mode -d "{\"mode\":\"$1\",\"target\":\"${2:-a}\"}"
+}
+ask() {
+  printf 'Authorization: Bearer %s\n' "$KEY" | curl -sSi -H @- -H 'Content-Type: application/json' \
+    http://localhost:5080/v1/chat/completions \
+    -d "{\"model\":\"$1\",\"stream\":${2:-false},\"max_tokens\":50,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+}
+```
+
+- **Served:** `ask mock`.
+- **Fallback:** `mode server_error`, then `ask local-fallback`: `mock-b` answers after 2 attempts, and the row says
+  `fallback`.
+- **502:** in the same mode, `ask mock` (no second target).
+- **A broken stream:** `mode stream_break`, then `ask mock true`. Its row is a 200 with `stream_interrupted`.
+- **A 503 `upstream_circuit_open` instead:** several failures within 30 s opened `mock`'s circuit (right after an e2e run,
+  for example). Wait 30 s and try again.
+- **Afterwards:** `mode ok`, and `tenants deactivate --name "$TENANT"` (same connection string as above).
 
 ## End-to-end smoke test (`scripts/verify.sh e2e`)
 
-One Playwright test (Chromium, headless) walks C12 through the real Console (SPEC §14.9): admin key → Playground
-request with `mock` → its row on Requests → Chaos: `mock` to `server_error` → Playground with `local-fallback` →
-`fallback`, 2 attempts, `mock-b`, on the result and on the row → Chaos: `mock` back to `ok`. Local only, not in CI.
+One Playwright test (Chromium, headless) walks C12 through the real Console (SPEC §14.9): admin key → a `mock` request →
+its row on Requests → `mock` to `server_error` → a `local-fallback` request → its row: `fallback`, 2 attempts, `mock-b`
+→ `mock` back to `ok`. The test sends the requests itself, with the tenant key, and switches the mode through
+`/admin/chaos/mode`; the page stays on Requests, so the rows arrive by polling. Local only, not in CI.
 
 ```sh
 # AppHost running in another terminal
@@ -113,7 +135,7 @@ scripts/verify.sh e2e
   one in three, under the breaker's 0.5, so back-to-back runs don't open it.
   - **This depends on the breaker settings** (`Weir:CircuitBreaker` in the gateway's `appsettings.json`: `FailureRatio`
     0.5, `MinimumThroughput` 5, `SamplingSeconds` 30, `BreakSeconds` 30) and on the test's 60 s timeout, hooks
-    included. A run makes three `mock` calls (probe, Playground `mock`, the failing first attempt of `local-fallback`);
+    included. A run makes three `mock` calls (probe, the served `mock` request, the failing first attempt of `local-fallback`);
     only the last fails, so the breaker can open only at the end of a run.
   - `FailureRatio` at or below 1/3 (or `MinimumThroughput` at or below 3 with it): back-to-back runs open the breaker
     again. Still green, but each next run waits `BreakSeconds` in the probe; add a served `mock` call to the test.
@@ -122,10 +144,10 @@ scripts/verify.sh e2e
   - Adding or removing a `mock` call in the test changes the one-in-three share: recount it.
 - **Failures.** Screenshot and `error-context.md` land in `src/Weir.Console/test-results/` (gitignored). A failed
   `expect()` makes Playwright write an accessibility snapshot of the page, which includes the value of password fields
-  (the tenant key), and no option turns it off. The script therefore replaces both keys with `[REDACTED]` in every
+  (the admin key), and no option turns it off. The script therefore replaces both keys with `[REDACTED]` in every
   artifact on every exit (Ctrl+C included) and deletes the folder if a key is still found or the search fails. The
   test's console output goes through the same filter (a failed request or `fill()` can print its arguments). No trace,
-  video or HTML report is written: they record the typed keys. `CONSOLE_URL` / `GATEWAY_URL` must be localhost.
+  video or HTML report is written: they record the keys. `CONSOLE_URL` / `GATEWAY_URL` must be localhost.
 - **Running it by hand** (`npm run test:e2e` in `src/Weir.Console`) needs the same `WEIR_E2E_ADMIN_KEY`,
   `WEIR_E2E_TENANT_KEY` and `WEIR_E2E_TENANT_NAME`; without the script nothing redacts the artifacts.
 

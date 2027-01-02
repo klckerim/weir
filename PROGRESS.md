@@ -1,7 +1,16 @@
 # Progress
 
 ## Last session
-2027-01-02 (25) — **A2 closed.** The owner tried A2c, approved it, including the meaning of `streamed` (what the request asked for), and merged PR #13 (`e9d471b`). Documentation only, no code changed. **Now: a few days of real use. No new step starts in this time; the owner then picks the next one (C2, B0 or B) from their usage notes.**
+2027-01-02 (26) — **Cleanup + B0: built on `chore/console-cleanup-provider-errors`, PR into `main` open, waiting for the owner's trial.** Direction set by the owner: a small, self-hosted LLM gateway that accounts for what every request costs (SPEC §0). PR #14 (A2 closed) was merged by the owner. SPEC v0.45.
+- **Console:** the Playground and Chaos screens are gone (menu, components, tests, CSS, `/v1` client), and `chaosEnabled` with them. MockProvider's modes are switched by scripts or `/admin/chaos/mode`, which now answers 404 in `Production` even when it is configured. ADR-0006 amended.
+- **Smoke test:** same scenario (a fallback row shows up on Requests), but the test sends the requests and switches the mode itself.
+- **B0:** a provider's 4xx keeps its status and `Retry-After`; the client gets a fixed message and `upstream_client_error`. Nothing of the provider's body is returned or logged, its `code` and `param` neither.
+- **Found on the way, fixed here:** a 200 whose body is an error was passed on as an answer, with the provider's text. Now `502 upstream_invalid_response`, settled at the estimate as before. Groq's second place for an error, `x_groq.error`, counts too, also in a stream.
+- **Logs:** a failed call is logged by its kind, not with its exception, and the provider clients' own `HttpClient` loggers are gone: .NET quotes a malformed status line in the message. Known limit: .NET's trace span still records it (SPEC §5.7).
+- Red tests first. Tried on real Kestrel with curl against a fake provider that answers like Groq's 413, plain and streaming. Not tried: a real provider.
+- **Next: the owner tries it, approves and merges, then picks the next step. Nothing else is started.**
+
+Before that: 2027-01-02 (25) — **A2 closed.** The owner tried A2c, approved it, including the meaning of `streamed` (what the request asked for), and merged PR #13 (`e9d471b`). Documentation only, no code changed. **Now: a few days of real use. No new step starts in this time; the owner then picks the next one (C2, B0 or B) from their usage notes.**
 
 Before that: 2027-01-02 (24) — **A2c, stream size limit, missing usage and the `streamed` column: built on `feat/streaming-limits`, PR into `main` open, waiting for the owner's trial.** PR #12 (A2.0 to A2b) was merged by the owner. SPEC v0.44 (§5.1, §5.5 to §5.7, criterion 5f).
 - `MaxStreamBytes` (64 MiB) counts everything a provider sends in one stream. Over it the stream is cut after the last event that fits and billed like any broken one, or at its usage if the answer was whole; the breaker doesn't count it.
@@ -138,7 +147,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **Real use (since 2027-01-02):** a few days of the owner's own traffic. No step is in progress.
+- **Cleanup + B0** (`chore/console-cleanup-provider-errors`): built, waiting for the owner's trial and approval.
 - **A2**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; merged on 2027-01-02 (PR #12). A2c done, approved and merged on 2027-01-02 (PR #13). **A2 is closed.**
   - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
   - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
@@ -210,7 +219,8 @@ Next, in this order (decisions already made by the user):
 Unchanged: PR #5 is merged (`877c2f2`); `vulnerable-packages.yml` ran green on `main` (dispatch and schedule), so `audit` mode works on a runner.
 
 ## Next step
-- **Not chosen yet:** C2, B0 or B, by the owner, from the notes of the days of real use (`docs/ROADMAP.md`, "Order"). The entries below are from the Console milestone.
+- **Not chosen yet:** the step after cleanup + B0, by the owner (`docs/ROADMAP.md`, "Order").
+- **Open for step D:** whether "Test this key" in the key detail still comes, now that the Playground is gone. The entries below are from the Console milestone.
 - PR #7 merged by the user (`aaa6252`); `main` merged into `feat/console` (`d814106`, no content change).
 - **Console step 8 done** (`fb88ab4`): Tenants panel — table per tenant: name + key prefix, active / inactive badge, today's budget as a stacked bar (used solid, reserved striped, same color) with `used · reserved · limit` and a percent, remaining, RPM, alias chips; `Budget day … (UTC)` in the header; polled every 2 s; last list kept under an error callout; empty state points to the CLI. Colors in `budget.ts`: green < 80 % taken (used + reserved), amber ≥ 80 %, red at `remainingTokens` 0 (the user's earlier note; §14.7 would call a refusal amber). Checked in headless Chrome (fake `/admin` + Vite dev, scratch only): fits at 1440 and 1024 px. 12 new Vitest cases (51 total); mutations of the amber / red rules → red. **Next: the user reviews the Tenants screen, then step 9 (Playground, C10).**
 - Known test gaps from the step 5 review (accepted): the real handler's `AllowAutoRedirect = false` / `UseCookies = false` aren't exercised (stub replaces the primary handler); no client-abort test for the chaos call (the timeout-vs-abort filter is covered only on the timeout side).
@@ -266,7 +276,7 @@ Step 4 risk resolved: the AppHost passes the dashboard URL reliably (environment
 - C1's open questions (Gemini's tokenizer, `$ref`, invalid UTF-8 → 500) were decided on 2027-01-01 and moved to `docs/ROADMAP.md`.
 - **(2026-12-26, Open WebUI trial) Evidence for C1:** 6 of the 13 `fast` requests without a completion limit used more tokens than they had reserved (up to 1,065 against 834). `owui-low` ended at 1,458 of 1,500: its last request reserved 852 and used 886, so it stayed under the limit by 42 tokens of luck.
 - **(2026-12-26, Open WebUI trial) Tool definitions are over-reserved about 5 times:** they count by UTF-8 bytes (SPEC §5.4), so a chat with Open WebUI's built-in tools reserved ~41,900 tokens where Groq counted 8,504. Safe for the limit, but a tenant with a small daily limit gets 400 for every such chat. Option: count the JSON with the tokenizer like text. **Decided (user, 2026-12-26): stays for now, it errs in the safe direction** (ROADMAP, "Known and accepted for now").
-- **(2026-12-26, Open WebUI trial) A passed-through provider 4xx shows the operator's account to the client:** Groq's 413 message carries the organization id and a billing link, and Weir returns that body unchanged (SPEC §5.5). **Decided (user, 2026-12-26): Weir's own message, as a step of its own (ROADMAP B0), before B and separate from the 400 mapping in E.**
+- ~~**(2026-12-26, Open WebUI trial) A passed-through provider 4xx shows the operator's account to the client**~~ → closed by B0 (2027-01-02). Groq's 413 message carries the organization id and a billing link, and Weir returned that body unchanged (SPEC §5.5). **Decided (user, 2026-12-26): Weir's own message, as a step of its own (ROADMAP B0), before B and separate from the 400 mapping in E.**
 - **(2026-12-26, Open WebUI trial) A client's background request can crowd out the user's message:** on `owui-low` a request of 513 was refused while another one held 1,233 of the 1,500. Correct by design; written in the sample README.
 - **Deploy note (user decision 2026-12-24, step 10):** `/admin/requests?outcome=<code>` without `tenantId` has no `error_code` index: a rare code scans the PK backwards. Fine at demo size; if `request_log` grows in production: partial index `(id) where error_code is not null`, or require `tenantId` for specific codes.
 - **Deploy note (user decision 2026-12-24, step 10):** migrations use plain `CREATE INDEX` (blocks `request_log` writes while building). Fine while the table is small; a new index on a large production table uses `CREATE INDEX CONCURRENTLY` with `suppressTransaction`.

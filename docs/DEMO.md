@@ -106,6 +106,12 @@ with 502/504, rerun `dotnet run scripts/dns-check.cs` and see `docs/troubleshoot
 
 ## Not shown
 
+- The fallback in step 5 ends at Groq. For one without a real provider (`local-fallback`), and for a broken stream, see
+  "See a fallback or an error on Requests" in `docs/CONSOLE.md`. The Console has no screen for MockProvider's modes: the
+  script switches them with the control token, and by hand it is `/admin/chaos/mode` with the admin key.
+- A provider that refuses the request itself (a 4xx). The client gets the provider's status with Weir's own message and
+  `upstream_client_error`; the provider's text is neither returned nor logged (SPEC §5.1). MockProvider has no such mode;
+  `ProviderErrorTests` covers it.
 - Weir sends no token or cost header. The tokens are in the provider's `usage`; the settled tokens and the cost at the
   configured price are in `request_log` and in `weir.tokens` / `weir.cost.usd`.
 - MockProvider has no price, so its rows have no cost (and `weir.pricing.missing` counts them).
