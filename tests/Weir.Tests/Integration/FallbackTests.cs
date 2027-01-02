@@ -17,6 +17,10 @@ public sealed class FallbackTests(PostgresFixture postgres)
         {"id":"chatcmpl-2","object":"chat.completion","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":600,"total_tokens":1600}}
         """;
 
+    private const string TooLargeBody = """
+        {"error":{"message":"Request too large","type":"tokens","code":"rate_limit_exceeded"}}
+        """;
+
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -59,6 +63,7 @@ public sealed class FallbackTests(PostgresFixture postgres)
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.ProxyAuthenticationRequired)]
     [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
     [InlineData(HttpStatusCode.MovedPermanently)]
     [InlineData(HttpStatusCode.TemporaryRedirect)]
     public async Task Fallback_on_primary_failure_status_uses_secondary_and_bills_only_the_secondary(HttpStatusCode status)
@@ -179,6 +184,53 @@ public sealed class FallbackTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task Fallback_on_primary_413_carries_the_reservation_over_to_the_secondary()
+    {
+        // The budget fits exactly one reservation: had the 413 been charged, the secondary couldn't be called.
+        var primary = new FakeProvider().RespondWith(HttpStatusCode.RequestEntityTooLarge, TooLargeBody);
+        var secondary = new FakeProvider().RespondWith(HttpStatusCode.OK, CompletionBody);
+        await using var gateway = await StartAsync(primary, secondary);
+        var used = BudgetGateway.Limit - gateway.Estimate(RequestBody);
+        await gateway.SeedUsageAsync(used);
+
+        using var response = await gateway.PostAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(CompletionBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        Assert.Single(primary.Requests); // never retried
+        Assert.Single(secondary.Requests);
+        Assert.Equal((used + 1_600, 0), await gateway.UsageAsync());
+        var row = Assert.Single(await gateway.LogRowsAsync());
+        Assert.Equal("secondary", row.Provider);
+        Assert.Null(row.ErrorCode);
+        Assert.False(row.UsageEstimated);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task Last_target_413_is_returned_to_the_client_and_releases(HttpStatusCode primaryStatus)
+    {
+        var primary = new FakeProvider().RespondWith(primaryStatus, "{}");
+        var secondary = new FakeProvider().RespondWith(HttpStatusCode.RequestEntityTooLarge, TooLargeBody);
+        await using var gateway = await StartAsync(primary, secondary);
+
+        using var response = await gateway.PostAsync();
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(TooLargeBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        Assert.Equal("secondary", Header(response, "x-weir-provider"));
+        Assert.Equal("2", Header(response, "x-weir-attempts"));
+        Assert.Single(secondary.Requests);
+        Assert.Equal((0, 0), await gateway.UsageAsync());
+        var row = Assert.Single(await gateway.LogRowsAsync());
+        Assert.Equal(413, row.StatusCode);
+        Assert.Equal("upstream_client_error", row.ErrorCode);
+        Assert.Equal(2, row.Attempts);
+        Assert.True(row.FallbackUsed);
+    }
+
+    [Fact]
     public async Task Client_error_from_the_secondary_is_returned_with_fallback_used()
     {
         var primary = new FakeProvider().RespondWith(HttpStatusCode.ServiceUnavailable, "{}");
@@ -218,6 +270,7 @@ public sealed class FallbackTests(PostgresFixture postgres)
     [InlineData(HttpStatusCode.InternalServerError, HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.TooManyRequests, HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.NotFound, HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, HttpStatusCode.ServiceUnavailable)]
     public async Task All_targets_failing_returns_502_upstream_unavailable_and_releases(
         HttpStatusCode primaryStatus, HttpStatusCode secondaryStatus)
     {

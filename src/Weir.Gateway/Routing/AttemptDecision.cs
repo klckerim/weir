@@ -12,6 +12,12 @@ public enum AttemptAction
     /// <summary>Try the next target; when there is none, the request fails with <c>502 upstream_unavailable</c>.</summary>
     Fallback,
 
+    /// <summary>
+    /// Try the next target; when there is none, return the provider's response. The provider refused this request, but
+    /// another may take it (413).
+    /// </summary>
+    FallbackOrReturn,
+
     /// <summary>The request ends without an answer from this attempt: the client left, the deadline expired, or Weir failed.</summary>
     Stop,
 }
@@ -84,6 +90,10 @@ public readonly record struct AttemptDecision(
         // The request's fault, but a body we can't pass on leaves nothing to return (SPEC §5.1).
         >= 400 and < 500 when body is ResponseBody.TooLarge or ResponseBody.ReadFailed =>
             new(AttemptAction.Fallback, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: false),
+        // This request is too large for this provider (its context window, or a plan's tokens per minute); another may
+        // take it. Not counted: the provider is healthy.
+        413 =>
+            new(AttemptAction.FallbackOrReturn, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: false),
         >= 400 and < 500 =>
             new(AttemptAction.Return, AttemptBudget.Release, BreakerFailure: false, ProviderConfigError: false),
         // 5xx, and any status HTTP doesn't define: the provider failed and said so.

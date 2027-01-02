@@ -116,6 +116,7 @@ public sealed class CircuitBreakerTests(PostgresFixture postgres)
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.Found)]
     [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
     [InlineData(HttpStatusCode.UnprocessableEntity)]
     public async Task Breaker_ignores_statuses_the_table_does_not_mark(HttpStatusCode status)
     {

@@ -12,6 +12,10 @@ namespace Weir.Tests.Integration;
 /// </summary>
 public sealed class StreamLifecycleTests(PostgresFixture postgres)
 {
+    private const string TooLargeBody = """
+        {"error":{"message":"Request too large","type":"tokens","code":"rate_limit_exceeded"}}
+        """;
+
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -34,6 +38,48 @@ public sealed class StreamLifecycleTests(PostgresFixture postgres)
         Assert.Equal(2, row.Attempts);
         Assert.True(row.FallbackUsed);
         Assert.False(row.UsageEstimated);
+    }
+
+    [Fact]
+    public async Task Stream_falls_back_on_primary_413()
+    {
+        // The budget fits exactly one reservation, so it must carry over.
+        var primary = new FakeProvider().RespondWith(HttpStatusCode.RequestEntityTooLarge, TooLargeBody);
+        var secondary = new FakeProvider().StreamWith(StreamSamples.Gemini);
+        await using var gateway = await BudgetGateway.StartAsync(postgres, primary, secondary: secondary);
+        var used = BudgetGateway.Limit - gateway.Estimate(StreamSamples.Request);
+        await gateway.SeedUsageAsync(used);
+
+        using var response = await gateway.PostAsync(StreamSamples.Request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ScriptedStream.Events(StreamSamples.Gemini), await response.Content.ReadAsStringAsync(CancellationToken));
+        Assert.Equal("secondary", Assert.Single(response.Headers.GetValues("x-weir-provider")));
+        Assert.Single(primary.Requests);
+        Assert.Equal((used + StreamSamples.GeminiTotal, 0), await gateway.UsageAsync());
+        var row = Assert.Single(await gateway.LogRowsAsync());
+        Assert.Equal(2, row.Attempts);
+        Assert.True(row.FallbackUsed);
+        Assert.False(row.UsageEstimated);
+    }
+
+    [Fact]
+    public async Task Stream_refused_with_413_by_every_target_returns_a_json_413()
+    {
+        var primary = new FakeProvider().RespondWith(HttpStatusCode.RequestEntityTooLarge, "{}");
+        var secondary = new FakeProvider().RespondWith(HttpStatusCode.RequestEntityTooLarge, TooLargeBody);
+        await using var gateway = await BudgetGateway.StartAsync(postgres, primary, secondary: secondary);
+
+        using var response = await gateway.PostAsync(StreamSamples.Request);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(TooLargeBody, await response.Content.ReadAsStringAsync(CancellationToken));
+        Assert.Single(secondary.Requests);
+        Assert.Equal((0, 0), await gateway.UsageAsync());
+        var row = Assert.Single(await gateway.LogRowsAsync());
+        Assert.Equal("upstream_client_error", row.ErrorCode);
+        Assert.Equal(2, row.Attempts);
     }
 
     [Fact]

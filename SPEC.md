@@ -2,7 +2,7 @@
 
 > Every LLM call from my apps passes through it, gets metered, and is either let through or refused.
 
-Status: Draft v0.41 · Owner: Kerim · Last updated: 2027-01-02
+Status: Draft v0.42 · Owner: Kerim · Last updated: 2027-01-02
 
 ---
 
@@ -170,7 +170,7 @@ Errors use the OpenAI shape `{"error": {"message": "...", "type": "...", "code":
 | 503 | `api_error` | `upstream_circuit_open` | Every target was skipped because its circuit is open; no upstream call was made (with `Retry-After` = `CircuitBreaker.BreakSeconds`, an upper bound) |
 | 503 | `api_error` | `server_overloaded` | `ConcurrencyLimit.MaxRequests` chat completions are already in flight on this instance (§5.3), with `Retry-After: 1`. Refused before the body is read; no reservation, no upstream call, no `request_log` row |
 | 503 | `api_error` | `service_unavailable` | Database unreachable during authentication or reservation, or the tenant lookup exceeded `TenantCache.LookupTimeoutSeconds`. Fails closed: nothing goes upstream unmetered |
-| provider's 4xx | passed through | passed through | The request itself is invalid (§5.5); no fallback. A body that isn't JSON is wrapped in the OpenAI shape with `type` = `invalid_request_error`, `code` = `upstream_client_error`. |
+| provider's 4xx | passed through | passed through | The request itself is invalid (§5.5); no fallback. Also a 413 from the last target. A body that isn't JSON is wrapped in the OpenAI shape with `type` = `invalid_request_error`, `code` = `upstream_client_error`. |
 
 ### 5.2 Tenants and keys
 - Key format: `wr_` + 32 URL-safe base64 characters (24 bytes from a cryptographic RNG). Shown once at creation.
@@ -260,7 +260,7 @@ Day = UTC calendar day. Table: `daily_usage(tenant_id, day, used_tokens, reserve
    **A stream** (ADR-0007) is settled at the **last valid `usage`** it carried once `[DONE]` has arrived. Usage is cumulative and never added up: Groq sends the same numbers three times, Gemini growing ones on every chunk. A missing or malformed `usage` doesn't replace an earlier one. A stream that ends with `[DONE]` but carried no usage is settled at the estimate.
    A 2xx whose body isn't a JSON object is settled the same way (estimate, `usage_estimated = true`) and answered with `502 upstream_invalid_response`. The provider did the work and most likely billed it, so this errs toward over-counting, and there is no fallback (it could bill twice, §5.5).
 4. **Settle at the estimate or release** when no usable 2xx came back. **Principle: never under-count a call the provider may have billed** (ADR-0003). An attempt is *sent* once its request body has been handed to the transport in full.
-   - **Release** (`reserved -= estimate`) only where billing is impossible: no upstream call was made (circuit open, client gone before the call, a rejection before it); the connection wasn't established or the body wasn't sent in full; or the provider answered with a 4xx (including 401, 403, 404, 408, 429), a 3xx or a 5xx — it said it didn't do the work.
+   - **Release** (`reserved -= estimate`) only where billing is impossible: no upstream call was made (circuit open, client gone before the call, a rejection before it); the connection wasn't established or the body wasn't sent in full; or the provider answered with a 4xx (including 401, 403, 404, 408, 413, 429), a 3xx or a 5xx — it said it didn't do the work.
    - **Settle at the estimate** (`reserved -= estimate`, `used += estimate`, `usage_estimated = true`) when an attempt was sent and then got no usable answer: attempt timeout, overall deadline, connection reset, unreadable response, client disconnect, or a bug in Weir. A stream that ends without `[DONE]`, for whatever reason, also settles at the estimate (interim until A2b; ADR-0007, point 10).
    - With fallback (§5.5), each attempt settled at the estimate is settled without a log row of its own. The request's one log row is written by the final settle, release or rejection and covers the whole request: tokens and cost include the attempts billed at the estimate, and `attempts` counts every upstream call.
 
@@ -347,11 +347,14 @@ Decision per attempt:
 | 404 | Next target, log `provider_config_error` (most likely a wrong model id in our configuration). | Release this attempt; reservation carries over | no |
 | 3xx | Redirects are not followed. Next target, log `provider_config_error` (most likely a wrong `BaseUrl`). | Release this attempt; reservation carries over | no |
 | Circuit open | Skip the target without calling it. If every target is skipped → `503 upstream_circuit_open`. | Nothing for this target; release if every target is skipped | — |
-| Any other 4xx (400, 413, 422, …) | Return to client, **no fallback** | Release | no |
+| 413 | Next target. From the last target: return to client, like any other 4xx | Release this attempt; its reservation carries over to the next target | no |
+| Any other 4xx (400, 422, …) | Return to client, **no fallback** | Release | no |
 
 **Why 401/402/403/407 count toward the breaker and 404 doesn't.** The breaker is per provider. 401, 402, 403 and 407 are provider-wide — a wrong, expired or unauthorized key, an account out of credits, a proxy that wants credentials. If they didn't count, a broken primary key would make every request try the primary first, fail, then fall back: a wasted attempt and added latency on every request, with the breaker never opening. 404 is usually model-specific — a wrong model id in one alias. Counting it would let one bad model id blackhole the healthy models on the same provider. So a 404 falls back and is logged and counted as `provider_config_error`; a persistent 404 costs only that alias one extra attempt and stays visible in metrics. Because of `MinimumThroughput` and `FailureRatio`, a single 401/403 doesn't open the breaker. A breaker per (provider, model) would handle 404 too, but it changes the per-provider design and isn't worth it in v0.
 
-**Why other 4xx don't fall back.** They are assumed to be the request's fault. That isn't always true across providers — one may reject a parameter another accepts, or have a smaller context window — but falling back would risk a second billed call for a request that is most likely invalid everywhere. Listed as a limitation in §12.
+**Why 413 falls back.** It says that this request is too large for this provider, not that the request is invalid: the next one may have a larger context window or a plan with more tokens per minute. Groq answers 413 when a single request doesn't fit its free plan's 8,000 tokens per minute, which an ordinary long chat reaches (seen 2027-01-02). The provider refused before doing any work, so nothing is billed twice. It doesn't count toward the breaker: the provider is healthy, and one tenant's long chat must not take it away from everyone. Every message of such a chat costs one extra attempt. If the next target fails in another way, or its circuit is open, the answer is the usual `502 upstream_unavailable`. Streaming makes no difference: the status arrives before the first event.
+
+**Why other 4xx don't fall back.** They are assumed to be the request's fault. That isn't always true across providers — one may reject a parameter another accepts, or report a prompt over its context window as a 400 — but falling back would risk a second billed call for a request that is most likely invalid everywhere. Listed as a limitation in §12.
 
 - **No same-provider retries in v0.** Retrying an LLM call can bill twice; falling back to the next target is the only retry.
 - Each provider has two named `HttpClient`s, one of them for streaming calls (both: `HttpClient.Timeout` disabled, redirects not followed, no cookies). The first decompresses responses so `usage` can be parsed. The streaming one doesn't, because a decompressing .NET handler adds `Accept-Encoding: gzip, …` to every request, even to one that asks for `identity` (measured 2027-01-02). Each client has its own connections, so the first stream after a start connects anew. Both share the provider's resilience pipeline: circuit breaker wrapping a per-attempt timeout, so timeouts count as failures. The breaker counts what the table above marks.
@@ -444,6 +447,7 @@ Integration tests: WebApplicationFactory + Testcontainers PostgreSQL + in-proces
 
 **Fallback**
 11. Primary returns 429 → secondary used, `fallback_used = true`, `attempts = 2`.
+11b. Primary returns 413 → secondary used with the same reservation, streaming or not, and the breaker doesn't count it. The last target returns 413 → 413 returned to client, reservation released.
 12. Primary returns 500, times out, returns 401, 403 or 404 → secondary used.
 12b. **Billed attempt before fallback:** primary times out after the request body was sent → the primary attempt is settled at the estimate, a new reservation is made for the secondary, and the secondary serves: `used_tokens` = estimate + secondary's actual usage, `reserved_tokens` = 0, one log row with `attempts = 2` and `usage_estimated = true`. If the new reservation is refused → 429 `budget_exceeded`, secondary **not** called, `used_tokens` = estimate.
 13. Primary circuit open → primary skipped without a call; secondary serves with `attempts = 1`, `fallback_used = true`.
@@ -553,7 +557,7 @@ Deliberately **not** used: MediatR/CQRS, a repository layer over EF Core, Clean 
 - **No images, audio or files.** Their cost can't be read from the request (pixels, seconds and pages, not bytes), so they are refused (§5.1). The same goes for provider-specific options until somebody has checked what they cost.
 - **A model that searches or runs tools on its own must not be put behind an alias.** Nothing in the request shows it, so §5.1 can't refuse it, and the results are billed as prompt.
 - **Broken 2xx bodies are counted at the estimate.** A 2xx whose body isn't a JSON object is answered with 502 and settled at the estimate; the provider most likely billed the real amount. There is no fallback, to avoid a second bill.
-- **Client errors aren't tried elsewhere.** A provider 4xx other than 401/402/403/404/407/408/429 is returned to the client without fallback, though another provider might have accepted the request (provider-specific parameters, a different context window).
+- **Client errors aren't tried elsewhere.** A provider 4xx other than 401/402/403/404/407/408/413/429 is returned to the client without fallback, though another provider might have accepted the request (provider-specific parameters, a prompt over the context window reported as a 400).
 - **One tenant can open a provider's circuit for everyone.** The breaker is per provider and shared by all tenants. A tenant that sends about `MinimumThroughput` (5) requests within `SamplingSeconds` (30 s) that make the provider fail in a way the breaker counts (time out past `AttemptSeconds`, provoke a 429 or 5xx) opens the circuit for every tenant for `BreakSeconds` (30 s), and can keep failing the half-open probe to hold it open. Per-tenant rate limiting (§5.3) does **not** prevent this: 5 requests in 30 s are below any sensible RPM limit. Accepted for v0, where tenants are few and known; the attacker pays its own estimates (ADR-0003). v2 idea: limit how much a single tenant's failures can contribute to a provider's breaker.
 - **The breaker's view of cancelled attempts.** An attempt cut by the client leaving or by the overall deadline counts as a success sample (Polly records every outcome it isn't told to count as a failure). A half-open probe whose client leaves therefore closes the circuit without evidence that the provider recovered; the next failures reopen it.
 - **A re-reservation can answer 429 for a target that is skipped anyway.** After an attempt was billed at the estimate, Weir reserves again before it learns that the next target's circuit is open. With a tight budget the request ends with `429 budget_exceeded` instead of `502 upstream_unavailable` / `503 upstream_circuit_open`, and the reservation costs a database round trip for a call that never happens.

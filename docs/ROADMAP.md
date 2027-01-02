@@ -70,12 +70,13 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is done: the owner tried it in Open WebUI with Groq and approved it (2027-01-02). Next: A2b, after the fallback on 413 (A2a.1).**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is done: the owner tried it in Open WebUI with Groq and approved it (2027-01-02). A2a.1, the fallback on a provider's 413, is built and waits for the owner. Next: A2b.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
+| A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Built** (2027-01-02); the owner tries it |
 | A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
@@ -179,7 +180,8 @@ Status: planned, not started. Added 2026-12-26 after the Open WebUI trial; it mu
 - Change: the provider's status code still goes to the client, but the body is Weir's own message in the OpenAI error shape. What may be kept from the provider's error (e.g. `code`, `param`, which help a client fix its request) is an allow-list, decided at the start of the step; free text from the provider is never on it.
 - The operator still needs the provider's reason. Upstream bodies are never logged today because they can echo request content (SPEC §5.6), so the step also decides what, if anything, is recorded (e.g. the provider's `code` only).
 - Separate from the Kestrel `BadHttpRequestException` mapping in E: that one is about requests Weir can't read, this one about answers it passes on.
-- Test: a fake provider answers 413 with an organization id and a link in the message → the client's body contains neither, the status is still 413, the secondary isn't called, the reservation is released.
+- Since A2a.1 a 413 reaches the client only from the last target. Every other 4xx, and a 413 from an alias's only target, is still passed on as it is.
+- Test: every target answers 413 with an organization id and a link in the message → the client's body contains neither, the status is still 413, the reservation is released. The same for a 400 from the primary, where the secondary isn't called.
 - Touches: `UpstreamResult`, SPEC §5.1 (error table), §5.5, criterion 14.
 
 ## B — Key management

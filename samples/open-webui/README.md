@@ -48,9 +48,11 @@ Order of precedence: the model's value wins over the chat's, and the chat's over
 
 ## Turn Builtin Tools off on a small provider plan
 
-Open WebUI adds its own tool definitions to every chat sent from its UI. With them, one short message was about 8,500 tokens for Groq, over the 8,000 tokens per minute of its free plan, so the reply was Groq's `413 Request too large` (seen on 2026-12-26 with `fast` and `writer`). They also fill the budget: Weir counts tool definitions by their size in bytes, so it reserved about 41,900 tokens for that message, and a tenant with a smaller daily limit gets `400` for every message.
+Open WebUI adds its own tool definitions to every chat sent from its UI. With them, one short message was about 8,500 tokens for Groq, over the 8,000 tokens per minute of its free plan, so Groq refused it with `413 Request too large` (seen on 2026-12-26 with `fast` and `writer`). Weir then asks the alias's next provider, so every message would cost an extra attempt and never use Groq. They also fill the budget: Weir counts tool definitions by their size in bytes, so it reserved about 41,900 tokens for that message, and a tenant with a smaller daily limit gets `400` for every message.
 
 Avatar → **Settings** → **Models** (admin section) → the model → **Capabilities** → **Builtin Tools**: off → **Save**. Do it for each alias you use. The same messages then reserve about 4,300 to 4,900 tokens, most of it for the answer (next section).
+
+A long chat reaches the same limit without tools, at about 3,900 tokens of history: Groq seems to count the 4,096 tokens reserved for the answer too (docs/pricing-sources.md). From then on the alias's next provider answers, Gemini for `fast` and `writer`. A new chat, or a smaller **max_tokens** (next section), goes back to Groq.
 
 ## How large a budget it needs
 

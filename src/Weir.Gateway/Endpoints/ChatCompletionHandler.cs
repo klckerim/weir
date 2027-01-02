@@ -315,6 +315,7 @@ public sealed partial class ChatCompletionHandler(
                         }
 
                     case AttemptAction.Return:
+                    case AttemptAction.FallbackOrReturn when index == targets.Count - 1:
                         call.FallbackUsed = index > 0;
                         finished = true;
                         await ReleaseAsync(call, held, Log(call, upstream!.StatusCode, UpstreamClientError));
@@ -329,7 +330,7 @@ public sealed partial class ChatCompletionHandler(
                             call, held, decision, estimated, UpstreamInvalidResponse.StatusCode, UpstreamInvalidResponse.Code);
                         return UpstreamInvalidResponse.ToResult();
 
-                    case AttemptAction.Fallback when index < targets.Count - 1:
+                    case AttemptAction.Fallback or AttemptAction.FallbackOrReturn when index < targets.Count - 1:
                         leaving = (target.Provider, AttemptMetrics.FallbackReason(result));
                         if (decision.Budget == AttemptBudget.SettleEstimate)
                         {
