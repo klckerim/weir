@@ -70,12 +70,12 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is built and waits for the owner's trial in Open WebUI; A2b starts after the approval.**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a is done: the owner tried it in Open WebUI with Groq and approved it (2027-01-02). Next: A2b, after the fallback on 413 (A2a.1).**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
-| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Built** (2027-01-02); the owner tries it in Open WebUI |
+| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
 | A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
