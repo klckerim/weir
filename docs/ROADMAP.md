@@ -52,7 +52,7 @@ Status: **done** on `feat/open-webui-trial` (`samples/open-webui/`); tried and a
 
 ## C1 — Completion cap (token budget)
 
-Status: **done** on `feat/completion-cap`; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01. Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
+Status: **done**; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01, merged into `main` on 2027-01-02 (PR #11). Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
 
 Why: a spending limit is only worth something if a request can't cost more than it reserved. Before C1 a request without `max_completion_tokens` / `max_tokens` reserved 512 tokens but could produce up to the model's maximum output, so `used_tokens` could pass `daily_token_limit` (SPEC §12 "Budget overrun is possible", §13).
 
@@ -70,7 +70,7 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: planned, not started. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Proposed).
+Status: **A2.0 in progress** on `feat/streaming` (since 2027-01-02): the smoke test script is ready, the owner runs it. A2a to A2c not started; they wait for ADR-0007's approval. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Proposed).
 
 - **A2.0 — smoke test first (manual, real providers, never in tests):** `stream: true` with `stream_options.include_usage` against Groq and Gemini. Record **in which field each returns streaming usage** (a top-level `usage` on the last chunk, `x_groq.usage`, on every chunk?), whether thinking tokens are included, and what a cancelled stream looks like. Results in `docs/pricing-sources.md`; ADR-0007 is accepted (or changed) on that basis. Docs checked 2026-12-26: Gemini documents `stream_options.include_usage`; Groq documents `stream_options`, but `include_usage` wasn't visible in its reference.
 - Rules (ADR-0007):
