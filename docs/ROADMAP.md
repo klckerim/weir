@@ -70,17 +70,80 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (final version, waiting for the owner's approval). The ADR holds every rule; this section only the order.
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **Next: A2a, starting with its red tests.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
-| A2a | Normal streams: SSE parser, forwarding, usage, settlement at the end | The owner tries it in Open WebUI |
+| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | The owner tries it in Open WebUI |
 | A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
-| A2c | Limits, metrics, log column | The owner's approval |
+| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
 - **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged.
-- A2a also updates the sample README: streaming no longer has to be off in Open WebUI.
+- A2a also updates the sample README (streaming no longer has to be off in Open WebUI) and SPEC.
+
+**A2a tests** (approved by the owner, 2027-01-02). Written first, all red: today every one of them gets `400 stream_not_supported`. That alone proves little, so the ones marked **M** are also checked by mutation.
+
+Request
+1. `Stream_request_asks_the_provider_for_usage_and_keeps_other_stream_options`: `stream_options` absent, `{}`, `include_usage` false and true.
+2. `Stream_options_of_the_wrong_type_are_rejected`: not an object, or `include_usage` not a boolean → 400 `invalid_request`, no upstream call.
+3. `Stream_call_accepts_an_event_stream_and_asks_for_no_compression`
+4. `Stream_without_a_limit_sends_and_reserves_the_alias_cap`
+
+Forwarding
+
+5. `Stream_events_reach_the_client_unchanged_and_in_order`: unknown fields and `delta.reasoning` included, `text/event-stream`, `[DONE]` last.
+6. `Stream_events_arrive_before_the_provider_has_finished`
+7. `Stream_has_the_weir_headers_but_no_remaining_budget`
+8. `Usage_only_chunk_is_dropped_when_the_client_did_not_ask` **M**
+9. `Usage_only_chunk_is_forwarded_when_the_client_asked`
+10. `Chunk_with_content_and_usage_is_always_forwarded`
+11. `Chunk_with_empty_choices_and_no_usage_is_forwarded`
+
+Settlement and log
+
+12. `Repeated_usage_is_settled_once`: Groq's shape, 1,819 and not 3,638. **M**
+13. `Growing_usage_settles_the_last_value`: Gemini's shape, 1,153. **M**
+14. `Stream_that_only_thinks_settles_total_tokens`: one event, no text, 91.
+15. `Stream_without_usage_settles_the_reservation`
+16. `Stream_is_settled_and_logged_before_done_is_sent`: one row, with tokens, cost and `finish_reason`. **M**
+17. `Stream_across_midnight_settles_on_the_reservation_day`
+18. `Stream_content_is_never_logged`
+
+Before the stream starts, and time
+
+19. `Stream_falls_back_on_primary_429`
+20. `Stream_rejected_by_the_provider_returns_a_json_error`
+21. `Stream_over_budget_returns_json_429_without_an_upstream_call`
+22. `Stream_longer_than_the_attempt_and_overall_timeouts_is_not_cut`
+23. `Stream_holds_its_concurrency_slot_until_it_ends`
+
+Safety net until A2b
+
+24. `Broken_stream_settles_the_reservation_and_leaves_nothing_reserved`: upstream reset and client disconnect. **M**
+25. `Event_over_the_size_limit_ends_the_stream_and_settles_the_reservation`: `MaxStreamEventBytes`, after the first event; as the first event → `502 upstream_invalid_response`, no fallback.
+
+SSE parser (unit)
+
+26. LF and CRLF; an event split across reads, also inside a UTF-8 character; several events in one read; `data:` without a space; comment lines; a last event without a blank line after it; an event over the limit is refused without buffering more than the limit.
+
+Two existing tests expect `stream_not_supported` and change: `Streaming_request_returns_400_stream_not_supported` and a case in `BudgetEnforcementTests`.
+
+**A2b tests** (first list from ADR-0007; reviewed with the owner when A2b starts)
+
+1. `First_event_error_settles_the_first_reservation_and_falls_back_with_a_new_one` (owner, 2027-01-02): both amounts are in `used_tokens`, `attempts` is 2, one log row.
+2. `First_event_error_returns_429_when_the_second_reservation_does_not_fit` (owner, 2027-01-02): `budget_exceeded`, the secondary isn't called, the first reservation stays settled, nothing stays reserved.
+3. `First_event_error_on_the_last_target_returns_502_upstream_unavailable`
+4. `Stream_that_ends_resets_or_times_out_before_its_first_event_falls_back`
+5. `Finished_answer_is_settled_at_its_usage_when_the_connection_ends_before_done`: client and upstream side.
+6. `Usage_without_finish_reason_does_not_finish_the_answer`: Gemini's shape, cut in the middle → at least the reservation.
+7. `Answer_with_several_choices_is_finished_only_when_all_have_a_finish_reason`: `n` = 2, one finished → at least the reservation.
+8. `Broken_stream_settles_the_largest_of_reservation_last_usage_and_counted_output`: each of the three once the largest.
+9. `Client_disconnect_cancels_the_upstream_stream`: log row 499 / `client_disconnected`.
+10. `Error_after_the_first_event_ends_with_stream_interrupted_and_without_done`: no fallback.
+11. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client.
+12. `Silent_stream_is_cut_after_the_idle_timeout`, `Endless_stream_is_cut_after_the_maximum_time`
+13. `Break_after_the_first_event_counts_as_a_breaker_failure`; a client disconnect doesn't.
 
 ## C2 — Budget in micro-USD, per day or month
 

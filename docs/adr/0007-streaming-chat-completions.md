@@ -1,6 +1,6 @@
 # ADR-0007: Streaming chat completions (SSE) without giving up the budget guarantees
 
-Status: Proposed (final version, 2027-01-02; waiting for the owner's approval) · Date: 2026-12-26
+Status: Accepted (2027-01-02) · Date: 2026-12-26
 
 ## Context
 
@@ -47,7 +47,11 @@ Not measured: an error inside a stream, what a provider bills for a cancelled st
 ### Usage and settlement
 
 7. **Usage is cumulative: the last valid `usage` counts, and values are never added up.** Adding would charge Groq's answers twice and Gemini's many times over. The amount follows SPEC §5.4's rule, unchanged: max(`total_tokens`, `prompt_tokens` + `completion_tokens`). `usage: null` or a malformed `usage` doesn't replace an earlier valid one. Only the top-level `usage` is read: both providers fill it, so `x_groq.usage` isn't needed.
-8. **The answer is complete** when `[DONE]` arrives, or when every choice has its `finish_reason` and a `usage` came with the last of them or after it. A complete answer with usage is settled at that usage, even if the connection ends before `[DONE]`: some clients hang up at `finish_reason`, and the final number is already known then.
+8. **The answer is complete** when `[DONE]` arrives, or when both of these hold (owner, 2027-01-02):
+   - **every** choice has its `finish_reason`: all `n` the request asked for, so a choice that never appeared counts as unfinished;
+   - a valid `usage` came with the last `finish_reason` or after it.
+
+   **Usage alone is never enough**: Gemini sends it on every chunk, so an early one says nothing about the end. A complete answer with usage is settled at that usage, even if the connection ends before `[DONE]`: some clients hang up at `finish_reason`, and the final number is already known then.
 9. **Complete, but without any usage:** settled like a broken stream (point 10). Counted per provider in a new metric, `weir.usage.missing`.
 10. **A broken stream is settled, never released** (ADR-0003), at
 
@@ -67,7 +71,7 @@ Not measured: an error inside a stream, what a provider bills for a cancelled st
 | No status, or a non-2xx status | SPEC §5.5's table, unchanged | unchanged | unchanged |
 | **200, then the first event is an error** | **Fallback**; after the last target `502 upstream_unavailable` | **Settled** in full; the next target needs a new reservation | yes |
 | 200, then a reset, the attempt timeout, the end of the stream or `[DONE]` | the same | the same | yes |
-| 200, but not an event stream, or the first `data` isn't a JSON object | `502 upstream_invalid_response`, no fallback (as today) | Settled in full | no |
+| 200, but not an event stream, or the first `data` isn't a JSON object or is larger than `MaxStreamEventBytes` | `502 upstream_invalid_response`, no fallback (as today) | Settled in full | no |
 
    - **Why fall back:** the provider says itself that there will be no answer, and the client has seen nothing. It is the same situation as a timeout before the status, which falls back today.
    - **Why settle:** a 200 means the provider accepted the request and may have processed the prompt. ADR-0003 releases only when billing is impossible. A 5xx status is released because it says the work wasn't done; a 200 followed by an error doesn't say that.
@@ -138,8 +142,9 @@ Not measured: an error inside a stream, what a provider bills for a cancelled st
 
 ## Rollout
 
-- **A2a — normal streams:** points 1 to 7 and 15 without the new column, and the commit at the first event. Until A2b, every break is settled at the reservation and the stream simply ends, so no reservation is left behind.
+- **A2a — normal streams:** points 1 to 7 and 15 without the new column, the commit at the first event, and `MaxStreamEventBytes` (owner, 2027-01-02: the PR opens after A2b, and a parser that buffers an event of any size must not reach `main`). Until A2b, every break is settled at the reservation and the stream simply ends, so no reservation is left behind.
 - **A2b — breaks, timeouts and billing:** points 8 to 14, `StreamIdleSeconds`, `StreamMaxSeconds`.
-- **A2c — limits, metrics, log:** `MaxStreamEventBytes`, `MaxStreamBytes`, `weir.usage.missing`, the `streamed` column.
+- **A2c — limits, metrics, log:** `MaxStreamBytes`, `weir.usage.missing`, the `streamed` column.
+- The tests of each step are listed in `docs/ROADMAP.md`.
 - The owner tries A2a and A2b in Open WebUI, each before the next one starts. **No PR into `main` before A2b is approved**: streaming with incomplete billing isn't merged.
 - Tests use a scripted streaming `FakeProvider` and `FakeTimeProvider`; never a real provider.

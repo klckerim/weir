@@ -1,7 +1,7 @@
 # Progress
 
 ## Last session
-2027-01-02 (18) — **C1 closed: PR #11 merged by the owner (`2cc4d8b`).** A2 started on `feat/streaming` with A2.0 only, the manual streaming smoke test; no gateway code. The owner ran `scripts/stream-smoke.sh` against Groq and Gemini (results: `docs/pricing-sources.md`); ADR-0007 is rewritten with them and waits for approval, together with A2a's list of red tests.
+2027-01-02 (18) — **C1 closed: PR #11 merged by the owner (`2cc4d8b`).** A2 started on `feat/streaming` with A2.0 only, the manual streaming smoke test; no gateway code. The owner ran `scripts/stream-smoke.sh` against Groq and Gemini (results: `docs/pricing-sources.md`); ADR-0007 is rewritten with them and **accepted by the owner**, with three decisions: `StreamMaxSeconds` 600; a finished answer (every choice has its `finish_reason`, and usage has come) is settled at its usage even without `[DONE]`; `MaxStreamEventBytes` moves into A2a. The test lists for A2a and A2b are in `docs/ROADMAP.md`. **Next: A2a, red tests first.**
 
 Before that: 2027-01-01 (17) — **C1 approved by the owner** after trying it in Open WebUI with a real provider. Decisions: the prompt formula is frozen; Gemini's tokenizer comes before keys go to untrusted people; `$ref` stays refused, now with an error that says why and what to do; the invalid UTF-8 → 500 bug belongs to E's 400 mapping. `seed-console.sh --inflight` and `demo.sh` run again, green. PR opened; the owner merges.
 
@@ -111,7 +111,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2 on `feat/streaming`**: A2.0 (smoke test) done; ADR-0007's final version waits for the owner's approval. Then A2a (red tests first), A2b, A2c, each tried by the owner. **No PR into `main` before A2b is approved** (owner, 2027-01-02). No gateway code yet.
+- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). **Next step: A2a**, starting with the red tests listed in `docs/ROADMAP.md`; then stop, the owner tries it in Open WebUI. Then A2b (stop again) and A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02). No gateway code yet.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
   - The migration `AddRequestLogFinishReason` adds one nullable column; it runs when the gateway starts.
   - Requests with images, audio, files, `extra_body`, provider-run tools, unknown fields or `$ref` in a schema now get 400 (they went through before). List and measured cost: ADR-0008.
@@ -135,6 +135,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
 - [ADR-0004](docs/adr/0004-metric-names-and-genai-conventions.md) — `weir.*` metric names; GenAI semconv only for the stable `error.type` and duration buckets, with a mapping table (Accepted).
 - [ADR-0003](docs/adr/0003-settle-when-the-provider-may-have-billed.md) — settle at the estimate whenever the provider may have billed; release only when billing is impossible; re-reserve before a fallback (Accepted). Implemented in step 6.
 - [ADR-0006](docs/adr/0006-console-behind-admin-endpoints.md) — Console as a SPA over the gateway's `/admin`, separate admin key pasted by the operator, no new `/v1` headers, chaos through the gateway (Accepted).
+- [ADR-0007](docs/adr/0007-streaming-chat-completions.md) — streaming: commit at the first usable event, no fallback after it; the last usage counts; a broken stream settles at least the reservation (Accepted 2027-01-02, not implemented yet).
 - [ADR-0008](docs/adr/0008-completion-cap.md) — fixed completion cap per alias, sent upstream only when the client has no limit; prompt margin; nothing unmeterable goes upstream; errors with numbers (Accepted 2026-12-26).
 - [ADR-0005](docs/adr/0005-deploy-target-render-and-neon.md) — deploy to Render free web service + Neon free Postgres instead of Azure (**Proposed**; accepted at the deploy step after the listed checks).
 
