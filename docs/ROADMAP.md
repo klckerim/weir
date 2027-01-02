@@ -70,17 +70,17 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a and A2a.1, the fallback on a provider's 413, are done: the owner tried both in Open WebUI with real providers and approved them (2027-01-02). A2b is built and waits for the owner's trial.**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: the owner tried them in Open WebUI with real providers, A2b also with the MockProvider modes, and approved them (2027-01-02). They go into `main` with one PR, which the owner merges. A2c is left, not started.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
 | A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
-| A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Built** (2027-01-02), waiting for the owner; only then the PR into `main` |
+| A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Done** (2027-01-02), approved by the owner |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
-- **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged.
+- **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged. Met on 2027-01-02.
 - A2a also updates the sample README (streaming no longer has to be off in Open WebUI) and SPEC.
 
 **A2a tests** (approved by the owner, 2027-01-02). Written first, all red: today every one of them gets `400 stream_not_supported`. That alone proves little, so the ones marked **M** are also checked by mutation.

@@ -1,7 +1,9 @@
 # Progress
 
 ## Last session
-2027-01-02 (22) — **A2b, breaks, timeouts and billing: built on `feat/streaming`, waiting for the owner's trial.** SPEC v0.43 (§5.1, §5.4, §5.5, §5.7, §5.8, criteria 5d and 5e).
+2027-01-02 (23) — **A2b approved by the owner** after trying it in Open WebUI, with the MockProvider modes and with a real provider. The PR from `feat/streaming` into `main` is opened with this entry (A2.0, A2a, A2a.1, A2b); the owner merges it. Documentation only, no code changed. **Next: A2c, not started; it begins when the owner says so.**
+
+Before that: 2027-01-02 (22) — **A2b, breaks, timeouts and billing: built on `feat/streaming`.** SPEC v0.43 (§5.1, §5.4, §5.5, §5.7, §5.8, criteria 5d and 5e).
 - Before the first event, an error, an end, a reset or a timeout settles the reservation and falls back with a new one. After it, a broken answer costs the largest of reservation, last usage and counted output, ends with a `stream_interrupted` event and counts for the breaker if the provider broke it.
 - A whole answer that only lost its `[DONE]` costs its usage and is a normal 200. `StreamIdleSeconds` 30, `StreamMaxSeconds` 600.
 - MockProvider streams, with the modes `stream_break` and `stream_silence`: two more buttons in the Chaos tab, no new screen.
@@ -125,7 +127,7 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b built, **waiting for the owner**. Then A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02).
+- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; the owner merges it. Then A2c, not started.
   - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
   - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
