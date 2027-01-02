@@ -6,7 +6,9 @@ Direction (owner, 2026-12-26): Weir is a self-hosted, OpenAI-compatible LLM gate
 
 ## Order
 
-A1 + A3 → C1 → A2 → C2 → B0 → B → D → E
+A1 + A3 → C1 → A2 → **real use** → C2 → B0 → B → D → E
+
+**Now: a few days of real use (owner, 2027-01-02).** A1, A3, C1 and A2 are done. No new step starts in this time. Afterwards the owner picks the next one, C2, B0 or B, from their usage notes, so the order after "real use" is not fixed.
 
 - A1 + A3 come first so the current gateway can be tried with a real client (Open WebUI, streaming off) before anything new is built.
 - **Everything after C1 may be reordered by what real use shows.**
@@ -70,7 +72,7 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress**. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: tried and approved by the owner, merged into `main` on 2027-01-02 (PR #12). A2c is built on `feat/streaming-limits` and waits for the owner's trial and approval.**
+Status: **done**; approved by the owner and merged into `main` on 2027-01-02 (PR #12 and #13). Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests.
 
 | Sub-step | Work | Ends with |
 |---|---|---|
@@ -78,7 +80,7 @@ Status: **in progress**. Design: [ADR-0007](adr/0007-streaming-chat-completions.
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
 | A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
 | A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Done** (2027-01-02), approved by the owner |
-| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | Built (2027-01-02), waiting for the owner's approval |
+| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | **Done** (2027-01-02), approved by the owner |
 
 - **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged. Met on 2027-01-02.
 - A2a also updates the sample README (streaming no longer has to be off in Open WebUI) and SPEC.
@@ -217,7 +219,7 @@ Log (point 15)
 
 Decided while building, within ADR-0007:
 - **`MaxStreamBytes` counts what the provider sends,** comments and framing included, also before the first event. Events alone would leave a provider that only sends comments uncounted.
-- **`streamed` is what the request asked for,** not whether a stream began: a Stop before the first event costs the full reservation too, and the status already tells how far a request got.
+- **`streamed` is what the request asked for** (approved by the owner, 2027-01-02), not whether a stream began: a Stop before the first event costs the full reservation too, and the status already tells how far a request got.
 - **`streamed` is null in older rows,** like `finish_reason` and `trace_id`: streams were logged without it since A2a, and `false` would be wrong for them.
 
 Ideas that came up, not built:

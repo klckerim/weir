@@ -1,7 +1,9 @@
 # Progress
 
 ## Last session
-2027-01-02 (24) — **A2c, stream size limit, missing usage and the `streamed` column: built on `feat/streaming-limits`, PR into `main` open, waiting for the owner's trial.** PR #12 (A2.0 to A2b) was merged by the owner. SPEC v0.44 (§5.1, §5.5 to §5.7, criterion 5f).
+2027-01-02 (25) — **A2 closed.** The owner tried A2c, approved it, including the meaning of `streamed` (what the request asked for), and merged PR #13 (`e9d471b`). Documentation only, no code changed. **Now: a few days of real use. No new step starts in this time; the owner then picks the next one (C2, B0 or B) from their usage notes.**
+
+Before that: 2027-01-02 (24) — **A2c, stream size limit, missing usage and the `streamed` column: built on `feat/streaming-limits`, PR into `main` open, waiting for the owner's trial.** PR #12 (A2.0 to A2b) was merged by the owner. SPEC v0.44 (§5.1, §5.5 to §5.7, criterion 5f).
 - `MaxStreamBytes` (64 MiB) counts everything a provider sends in one stream. Over it the stream is cut after the last event that fits and billed like any broken one, or at its usage if the answer was whole; the breaker doesn't count it.
 - `weir.usage.missing` counts streams that ended with `[DONE]` but without a valid usage, by provider and model.
 - `request_log.streamed`: the request asked for a stream. Null in older rows. Migration `AddRequestLogStreamed`, one nullable column, runs when the gateway starts.
@@ -136,7 +138,8 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; merged on 2027-01-02 (PR #12). A2c built on `feat/streaming-limits`, waiting for the owner's trial.
+- **Real use (since 2027-01-02):** a few days of the owner's own traffic. No step is in progress.
+- **A2**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b done and approved (2027-01-02), which was the condition for the PR into `main`; merged on 2027-01-02 (PR #12). A2c done, approved and merged on 2027-01-02 (PR #13). **A2 is closed.**
   - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
   - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
@@ -207,6 +210,7 @@ Next, in this order (decisions already made by the user):
 Unchanged: PR #5 is merged (`877c2f2`); `vulnerable-packages.yml` ran green on `main` (dispatch and schedule), so `audit` mode works on a runner.
 
 ## Next step
+- **Not chosen yet:** C2, B0 or B, by the owner, from the notes of the days of real use (`docs/ROADMAP.md`, "Order"). The entries below are from the Console milestone.
 - PR #7 merged by the user (`aaa6252`); `main` merged into `feat/console` (`d814106`, no content change).
 - **Console step 8 done** (`fb88ab4`): Tenants panel — table per tenant: name + key prefix, active / inactive badge, today's budget as a stacked bar (used solid, reserved striped, same color) with `used · reserved · limit` and a percent, remaining, RPM, alias chips; `Budget day … (UTC)` in the header; polled every 2 s; last list kept under an error callout; empty state points to the CLI. Colors in `budget.ts`: green < 80 % taken (used + reserved), amber ≥ 80 %, red at `remainingTokens` 0 (the user's earlier note; §14.7 would call a refusal amber). Checked in headless Chrome (fake `/admin` + Vite dev, scratch only): fits at 1440 and 1024 px. 12 new Vitest cases (51 total); mutations of the amber / red rules → red. **Next: the user reviews the Tenants screen, then step 9 (Playground, C10).**
 - Known test gaps from the step 5 review (accepted): the real handler's `AllowAutoRedirect = false` / `UseCookies = false` aren't exercised (stub replaces the primary handler); no client-abort test for the chaos call (the timeout-vs-abort filter is covered only on the timeout side).
