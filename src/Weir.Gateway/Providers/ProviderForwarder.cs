@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -5,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
+using Polly;
 using Polly.CircuitBreaker;
 using Polly.Registry;
 using Weir.Gateway.Routing;
@@ -102,6 +104,11 @@ public sealed class ProviderForwarder(
 {
     private const string EventStream = "text/event-stream";
 
+    // The registry builds a pipeline twice when two first calls arrive together, and the second build throws: a circuit's
+    // state provider can't be shared. Lazy builds each one once.
+    private readonly ConcurrentDictionary<string, Lazy<ResiliencePipeline<AttemptResult>>> _pipelines =
+        new(StringComparer.OrdinalIgnoreCase);
+
     // The default encoder escapes HTML-sensitive and non-ASCII characters as \uXXXX: up to 6 bytes for 1, so a 4 MiB
     // body of '<' became a 24 MiB upstream payload. The body is JSON for an API, never HTML, so nothing needs escaping
     // beyond what JSON itself requires (SPEC §12).
@@ -139,7 +146,7 @@ public sealed class ProviderForwarder(
     public async Task<AttemptResult> SendAsync(UpstreamAttempt attempt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(attempt);
-        var pipeline = pipelines.GetPipeline<AttemptResult>(ProviderClients.PipelineKey(attempt.Target.Provider));
+        var pipeline = PipelineOf(attempt.Target.Provider);
         try
         {
             return await pipeline.ExecuteAsync(
@@ -191,7 +198,7 @@ public sealed class ProviderForwarder(
         var broken = new AttemptResult(AttemptOutcome.NoResponse, RequestSent: true);
         try
         {
-            await pipelines.GetPipeline<AttemptResult>(ProviderClients.PipelineKey(provider))
+            await PipelineOf(provider)
                 .ExecuteAsync(static (result, _) => ValueTask.FromResult(result), broken, CancellationToken.None);
         }
         catch (BrokenCircuitException)
@@ -199,6 +206,12 @@ public sealed class ProviderForwarder(
             // Opened in the meantime: nothing to add.
         }
     }
+
+    private ResiliencePipeline<AttemptResult> PipelineOf(string provider) =>
+        _pipelines.GetOrAdd(
+            provider,
+            name => new Lazy<ResiliencePipeline<AttemptResult>>(
+                () => pipelines.GetPipeline<AttemptResult>(ProviderClients.PipelineKey(name)))).Value;
 
     private async Task<AttemptResult> SendOnceAsync(UpstreamAttempt attempt, CancellationToken cancellationToken)
     {

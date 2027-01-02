@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Weir.Gateway.Providers;
+using Weir.Gateway.Routing;
 using Weir.Tests.Infrastructure;
 
 namespace Weir.Tests.Integration;
@@ -20,6 +23,29 @@ public sealed class CircuitBreakerTests(PostgresFixture postgres)
         """;
 
     private const int BreakSeconds = 30;
+
+    private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task First_calls_to_a_provider_that_arrive_together_share_one_circuit()
+    {
+        // The circuit is built with the first call. Built twice, the second one throws, and its request ends as a 500.
+        const int Calls = 8;
+        await using var gateway = await BudgetGateway.StartAsync(postgres, new FakeProvider());
+        var forwarder = gateway.Services.GetRequiredService<ProviderForwarder>();
+        using var together = new Barrier(Calls);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, Calls).Select(_ => Task.Factory.StartNew(
+            () =>
+            {
+                var attempt = forwarder.Prepare(new RouteTarget("primary", "primary-fast-model"), []);
+                together.SignalAndWait(BudgetGateway.WaitLimit, CancellationToken);
+                return forwarder.SendAsync(attempt, CancellationToken);
+            },
+            CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()));
+
+        Assert.All(results, result => Assert.Equal(AttemptOutcome.Responded, result.Outcome));
+    }
 
     [Fact]
     public async Task Open_primary_circuit_skips_the_primary_and_the_secondary_serves_with_one_attempt()
