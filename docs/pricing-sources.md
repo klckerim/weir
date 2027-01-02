@@ -89,3 +89,24 @@ Through a local gateway (Development, shipped timeouts: connect 5 s, attempt 30 
 - **Groq** sends the same usage on the chunk with `finish_reason` (as `usage` and `x_groq.usage`) and, with `include_usage`, again as `usage` on a last chunk with empty `choices`. Thinking is text in `delta.reasoning`, next to a label in `delta.channel`.
 - **Gemini** sends growing usage on every chunk, together with the content, and none without `include_usage`. Thinking is only in `total_tokens`, already in the first chunk. Headers arrive with the first event, after the thinking.
 - Every stream ended with `[DONE]`. What follows from this: ADR-0007.
+
+## Groq's 413 on a long chat (observed 2027-01-02)
+
+Free plan, `openai/gpt-oss-120b`, the owner's chat in Open WebUI. Observed behaviour, not documented by Groq and not measured on purpose. Error: `Request too large … tokens per minute (TPM): Limit 8000, Requested 10742`, code `rate_limit_exceeded`.
+
+Every request had `max_completion_tokens` 4,096. "Estimated" is Weir's prompt estimate (`estimated_tokens` − 4,096).
+
+| `request_log.id` | Status | Prompt estimated | Prompt real | Estimated ÷ real | Real + 4,096 |
+|---|---|---|---|---|---|
+| 32103 | 200 | 206 | 134 | 1.54 | 4,230 |
+| 32104 | 200 | 1,090 | 697 | 1.56 | 4,793 |
+| 32107 | 200 | 4,366 | 2,759 | 1.58 | 6,855 |
+| 32108 | 200 | 1,742 | 1,105 | 1.58 | 5,201 |
+| 32109 | **413** | 10,857 | 6,646 if the cap is in "Requested" | 1.63 | 10,742 |
+| 32110 | **413** | 10,871 | 6,646 if the cap is in "Requested" | 1.64 | 10,742 |
+
+- The message belongs to one of the last two rows; which one isn't known. Their prompts differ by about 10 tokens, so it makes no difference here.
+- **Reading: Requested = prompt + completion cap**, checked per request against the minute quota. The ratio is 3 to 4 % above the chat's other requests. Without the cap, 10,742 prompt tokens would need an estimate of at least about 16,000.
+- The repeat 101 seconds later was refused too, so waiting doesn't help: the chat itself is too large for the plan.
+- With the default cap that leaves about 3,900 prompt tokens per request.
+- **Against it:** on 2026-12-26 a request to `gpt-oss-20b` with a cap of 20,000 got a `200` on the same plan (ADR-0008, measurement 3). One request to `gpt-oss-120b` with a short prompt and a cap above 8,000 would settle it.

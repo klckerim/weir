@@ -76,6 +76,13 @@ If the cap were deducted, B would have been refused. Groq admits a request on a 
 
 The same account is limited to 10 requests per minute and 100 per day per model. Open WebUI sends several requests per chat message, so on this plan the daily request count runs out long before the tokens do.
 
+**Observed afterwards (2027-01-02): for a single request, Groq seems to add the cap to the prompt.** Two messages of a long chat on `gpt-oss-120b`, sent with the default cap, got `413`: `Request too large … tokens per minute (TPM): Limit 8000, Requested 10742`. Groq doesn't say how it gets 10,742, and no request was spent on finding out. What the log rows say (details: `docs/pricing-sources.md`):
+- It can't be the prompt alone. Weir estimated the two prompts at 10,857 and 10,871, and the estimate is at least 1.5 times the real text, so they had at most about 7,250 tokens.
+- 10,742 − 4,096 = 6,646 tokens of prompt fits: the same chat's earlier requests predict about 6,850 (3 % more).
+- **It doesn't agree with the first row above**, a cap of 20,000 that got a `200`. That was `gpt-oss-20b`, a week earlier. No request to `gpt-oss-120b` with a cap above the quota was measured. Whether the models differ or Groq changed something is unknown.
+
+If it holds, the sentence "the quota doesn't limit the size of the cap" is true for the quota over time, but not for one request: with the default cap, a prompt over about 3,900 tokens doesn't fit Groq's free plan. The decision stays as it is. Weir falls back on a 413 (SPEC §5.5), and a smaller `max_tokens` leaves more room for the prompt.
+
 ### 4. Reasoning tokens count against the cap on both providers
 
 | Request | Output billed | of which reasoning | Answer |
