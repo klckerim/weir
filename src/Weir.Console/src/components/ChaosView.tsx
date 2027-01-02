@@ -28,6 +28,10 @@ export const modeEffects: Record<ChaosMode, string> = {
   server_error: 'Answers 500. Weir moves on to the next target of the alias, if it has one.',
   slow: 'Answers after a delay (MockProvider:SlowSeconds, 5 s by default). Weir waits, within its attempt timeout.',
   hang: 'Never answers. Weir gives up after its attempt timeout (30 s by default), bills the attempt at the estimate and moves on.',
+  stream_break:
+    'Drops the connection in the middle of a streamed answer. Weir bills at least the reservation and ends the stream with stream_interrupted. Only for stream: true; the Playground doesn’t stream.',
+  stream_silence:
+    'Stops sending in the middle of a streamed answer. Weir cuts it after its idle timeout (30 s by default) and ends like stream_break. Only for stream: true; the Playground doesn’t stream.',
 };
 
 type Switching = { target: string; mode: ChaosMode } | null;

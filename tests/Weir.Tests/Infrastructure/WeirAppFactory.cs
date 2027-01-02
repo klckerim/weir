@@ -71,10 +71,13 @@ public sealed class WeirAppFactory(
 
             foreach (var (name, provider) in providers ?? new Dictionary<string, FakeProvider>())
             {
-                services.AddHttpClient(ProviderClients.ClientName(name))
-                    .ConfigurePrimaryHttpMessageHandler(() => provider)
-                    // The fake is shared by the test; don't let the factory dispose it with a handler rotation.
-                    .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+                foreach (var client in new[] { ProviderClients.ClientName(name), ProviderClients.StreamClientName(name) })
+                {
+                    services.AddHttpClient(client)
+                        .ConfigurePrimaryHttpMessageHandler(() => provider)
+                        // The fake is shared by the test; don't let the factory dispose it with a handler rotation.
+                        .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+                }
             }
 
             configureServices?.Invoke(services);

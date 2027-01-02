@@ -18,6 +18,7 @@ public static class AttemptMetrics
             AttemptOutcome.Cancelled => "cancelled",
             AttemptOutcome.NoResponse => result.TimedOut ? "timeout" : "connection_failed",
             AttemptOutcome.Responded when decision?.Action == AttemptAction.ReturnInvalidResponse => "invalid_response",
+            AttemptOutcome.Responded when result.StreamFailed => StreamFailure(result),
             AttemptOutcome.Responded when result.Response is { StatusCode: >= 200 and < 300 } => null,
             // Only real HTTP status codes: a provider can send any three digits, and each would be a new series.
             AttemptOutcome.Responded when result.Response is { StatusCode: >= 100 and <= 599 } response =>
@@ -34,6 +35,7 @@ public static class AttemptMetrics
         {
             AttemptOutcome.Skipped => "circuit_open",
             AttemptOutcome.NoResponse => result.TimedOut ? "timeout" : "connection_failed",
+            AttemptOutcome.Responded when result.StreamFailed => StreamFailure(result),
             AttemptOutcome.Responded => result.Response?.StatusCode switch
             {
                 429 => "rate_limited",
@@ -46,4 +48,8 @@ public static class AttemptMetrics
             _ => "other",
         };
     }
+
+    /// <summary>Why a 2xx stream had no first event (ADR-0007): the same words as without a status, or its own.</summary>
+    private static string StreamFailure(AttemptResult result) =>
+        result.TimedOut ? "timeout" : result.Error is not null ? "connection_failed" : "stream_error";
 }

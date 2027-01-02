@@ -44,6 +44,24 @@ public sealed class AttemptMetricsTests
     }
 
     [Theory]
+    [InlineData(false, false, "stream_error")]
+    [InlineData(true, false, "connection_failed")]
+    [InlineData(true, true, "timeout")]
+    public void Stream_that_failed_before_its_first_event_says_why(bool broke, bool timedOut, string expected)
+    {
+        var result = new AttemptResult(
+            AttemptOutcome.Responded,
+            RequestSent: true,
+            new UpstreamResponse(200, "text/event-stream", null, null),
+            TimedOut: timedOut,
+            Error: broke ? new IOException("reset") : null,
+            StreamFailed: true);
+
+        Assert.Equal(expected, AttemptMetrics.FallbackReason(result));
+        Assert.Equal(expected, AttemptMetrics.ErrorType(result, AttemptDecision.ForResponse(200, ResponseBody.StreamFailed)));
+    }
+
+    [Theory]
     [InlineData(600)]
     [InlineData(999)]
     [InlineData(42)]

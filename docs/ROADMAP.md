@@ -21,7 +21,7 @@ A step is done only when `scripts/verify.sh full` is green **and** the owner has
 | A1 | `/v1/models` compatibility | S | low | — |
 | A3 | Open WebUI sample (streaming off) | S | low | — |
 | C1 | Completion cap, token budget | M | medium | ADR-0008 |
-| A2 | Streaming (SSE) | L | **high** | ADR-0007 (draft) |
+| A2 | Streaming (SSE) | L | **high** | ADR-0007 |
 | C2 | Budget in micro-USD, day or month | L | **high** | new ADR |
 | B0 | Weir's own message for passed-through provider errors | S | low | — |
 | B | Key management: admin write API, Keys screen, 1:N keys | L | medium | new ADR |
@@ -52,7 +52,7 @@ Status: **done** on `feat/open-webui-trial` (`samples/open-webui/`); tried and a
 
 ## C1 — Completion cap (token budget)
 
-Status: **done** on `feat/completion-cap`; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01. Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
+Status: **done**; tried in Open WebUI with a real provider and approved by the owner on 2027-01-01, merged into `main` on 2027-01-02 (PR #11). Design: [ADR-0008](adr/0008-completion-cap.md) (Accepted 2026-12-26). Where it differs from the points below, the ADR wins.
 
 Why: a spending limit is only worth something if a request can't cost more than it reserved. Before C1 a request without `max_completion_tokens` / `max_tokens` reserved 512 tokens but could produce up to the model's maximum output, so `used_tokens` could pass `daily_token_limit` (SPEC §12 "Budget overrun is possible", §13).
 
@@ -70,22 +70,129 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: planned, not started. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Proposed).
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a, A2a.1 (the fallback on a provider's 413) and A2b are done: the owner tried them in Open WebUI with real providers, A2b also with the MockProvider modes, and approved them (2027-01-02). They go into `main` with one PR, which the owner merges. A2c is left, not started.**
 
-- **A2.0 — smoke test first (manual, real providers, never in tests):** `stream: true` with `stream_options.include_usage` against Groq and Gemini. Record **in which field each returns streaming usage** (a top-level `usage` on the last chunk, `x_groq.usage`, on every chunk?), whether thinking tokens are included, and what a cancelled stream looks like. Results in `docs/pricing-sources.md`; ADR-0007 is accepted (or changed) on that basis. Docs checked 2026-12-26: Gemini documents `stream_options.include_usage`; Groq documents `stream_options`, but `include_usage` wasn't visible in its reference.
-- Rules (ADR-0007):
-  - Request validated, estimated and reserved as today; Weir sets `stream_options.include_usage = true` upstream and swallows the usage-only chunk when the client didn't ask for it.
-  - **Fallback only before the response is committed** (status and headers written to the client). After the first upstream 2xx: no fallback.
-  - `AttemptSeconds` covers the time to the status and the first event; then `StreamIdleSeconds` (30, new) between events and `StreamMaxSeconds` (300, new) for the whole stream.
-  - **Mid-stream break** (upstream reset, idle / max timeout, client disconnect, shutdown, oversized event, bug): settle, never release (ADR-0003) at max(estimate, prompt estimate + output tokens counted so far), `usage_estimated = true`.
-  - **Complete stream without usage**: same rule; counted per provider in a new metric.
-  - **Size**: `MaxStreamEventBytes` (1 MiB, the only thing held in memory) and `MaxStreamBytes` (16 MiB) instead of `MaxResponseBodyBytes`.
-  - Error after commit: a final SSE error event, code `stream_interrupted` (new), no `[DONE]`; log row 200 + `stream_interrupted` (or 499 `client_disconnected`).
-  - Headers: `x-weir-provider`, `-model`, `-attempts`, `-request-id` on commit; no budget-remaining header on streams.
-  - Log row written after the stream ends; new column `streamed`. The concurrency slot is held for the whole stream (`MaxRequests` 32 = 32 simultaneous chats).
-- Sub-steps: **A2a** SSE parser + happy path (with and without client-requested usage) · **A2b** breaks, timeouts, billing rules · **A2c** size limits, metrics, `streamed` column.
-- Tests: a streaming `FakeProvider` (scripted events, delays driven by `FakeTimeProvider`, a break after N events).
-- After A2: Open WebUI with streaming on, and the sample README updated.
+| Sub-step | Work | Ends with |
+|---|---|---|
+| A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
+| A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
+| A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
+| A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Done** (2027-01-02), approved by the owner |
+| A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
+
+- **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged. Met on 2027-01-02.
+- A2a also updates the sample README (streaming no longer has to be off in Open WebUI) and SPEC.
+
+**A2a tests** (approved by the owner, 2027-01-02). Written first, all red: today every one of them gets `400 stream_not_supported`. That alone proves little, so the ones marked **M** are also checked by mutation.
+
+Request
+1. `Stream_request_asks_the_provider_for_usage_and_keeps_other_stream_options`: `stream_options` absent, `{}`, `include_usage` false and true.
+2. `Stream_options_of_the_wrong_type_are_rejected`: not an object, or `include_usage` not a boolean → 400 `invalid_request`, no upstream call.
+3. `Stream_call_accepts_an_event_stream_and_asks_for_no_compression`
+4. `Stream_without_a_limit_sends_and_reserves_the_alias_cap`
+
+Forwarding
+
+5. `Stream_events_reach_the_client_unchanged_and_in_order`: unknown fields and `delta.reasoning` included, `text/event-stream`, `[DONE]` last.
+6. `Stream_events_arrive_before_the_provider_has_finished`
+7. `Stream_has_the_weir_headers_but_no_remaining_budget`
+8. `Usage_only_chunk_is_dropped_when_the_client_did_not_ask` **M**
+9. `Usage_only_chunk_is_forwarded_when_the_client_asked`
+10. `Chunk_with_content_and_usage_is_always_forwarded`
+11. `Chunk_with_empty_choices_and_no_usage_is_forwarded`
+
+Settlement and log
+
+12. `Repeated_usage_is_settled_once`: Groq's shape, 1,819 and not 3,638. **M**
+13. `Growing_usage_settles_the_last_value`: Gemini's shape, 1,153. **M**
+14. `Stream_that_only_thinks_settles_total_tokens`: one event, no text, 91.
+15. `Stream_without_usage_settles_the_reservation`
+16. `Stream_is_settled_and_logged_before_done_is_sent`: one row, with tokens, cost and `finish_reason`. **M**
+17. `Stream_across_midnight_settles_on_the_reservation_day`
+18. `Stream_content_is_never_logged`
+
+Before the stream starts, and time
+
+19. `Stream_falls_back_on_primary_429`
+20. `Stream_rejected_by_the_provider_returns_a_json_error`
+21. `Stream_over_budget_returns_json_429_without_an_upstream_call`
+22. `Stream_longer_than_the_attempt_and_overall_timeouts_is_not_cut`
+23. `Stream_holds_its_concurrency_slot_until_it_ends`
+
+Safety net until A2b
+
+24. `Broken_stream_settles_the_reservation_and_leaves_nothing_reserved`: upstream reset and client disconnect. **M**
+25. `Event_over_the_size_limit_ends_the_stream_and_settles_the_reservation`: `MaxStreamEventBytes`, after the first event; as the first event → `502 upstream_invalid_response`, no fallback.
+
+SSE parser (unit)
+
+26. LF and CRLF; an event split across reads, also inside a UTF-8 character; several events in one read; `data:` without a space; comment lines; a last event without a blank line after it; an event over the limit is refused without buffering more than the limit.
+
+Two existing tests expect `stream_not_supported` and change: `Streaming_request_returns_400_stream_not_supported` and a case in `BudgetEnforcementTests`.
+
+Added while building: a malformed usage doesn't replace an earlier one; `finish_reason` over several choices; a 2xx without a usable first event → 502; no first event within the attempt timeout; `Content_in_a_broken_chunk_header_is_never_logged` (.NET quotes the broken line in its exception, also without streaming).
+
+**How A2a handled what A2b has changed since:** a 2xx that failed before its first event was a `502 upstream_invalid_response` without fallback, as without streaming. A break after the first event ended the stream without `[DONE]`, settled the reservation and was logged with status 200 and `upstream_unavailable` or `upstream_invalid_response`; a client that left got 499 / `client_disconnected`.
+
+**A2b tests** (2027-01-02, written before the code). "Today" is the state before A2b: all red then unless marked. **M** = also checked by mutation (17 mutations, all caught in the end).
+
+Before the first event: fallback (ADR-0007, point 12)
+
+1. `First_event_error_settles_the_first_reservation_and_falls_back_with_a_new_one` (owner): both amounts are in `used_tokens`, `attempts` is 2, one log row. **M**
+2. `First_event_error_returns_429_when_the_second_reservation_does_not_fit` (owner): `budget_exceeded`, the secondary isn't called, the first reservation stays settled, nothing stays reserved.
+3. `First_event_error_on_the_last_target_returns_502_upstream_unavailable`: the provider's text isn't in it.
+4. `Stream_that_ends_or_breaks_before_its_first_event_falls_back`: end of the stream, `[DONE]`, reset; `Stream_that_sends_no_first_event_falls_back_after_the_attempt_timeout`.
+5. `Failure_before_the_first_event_counts_as_a_breaker_failure`; not an event stream, no JSON or too large stays `502 upstream_invalid_response` without fallback and doesn't count (green today).
+6. Unit: the decision table, `weir.fallback.reason` and `error.type` for these failures.
+
+A finished answer (point 8)
+
+7. `Finished_answer_is_settled_at_its_usage_when_the_connection_ends_before_done`: end, reset, error event, silence. The client gets `[DONE]`, the row is a normal 200. **M**
+8. `Finished_answer_is_settled_at_its_usage_when_the_client_leaves_before_done`
+9. `Usage_without_finish_reason_does_not_finish_the_answer`: Gemini's shape, cut in the middle → at least the reservation. **M**
+10. `Usage_before_the_last_finish_reason_does_not_finish_the_answer`: the number came too early → at least the reservation.
+11. `Answer_with_several_choices_is_finished_only_when_all_have_a_finish_reason`: `n` = 2, one finished → at least the reservation; both → the usage. **M**
+
+A broken answer (points 9, 10 and 13)
+
+12. `Broken_stream_settles_the_largest_of_reservation_last_usage_and_counted_output`: each of the three once the largest. **M**
+13. `Stream_without_usage_settles_the_larger_of_reservation_and_counted_output`: with `[DONE]`.
+14. Unit: what is counted (`content`, `reasoning` / `reasoning_content`, `refusal`, tool-call names and arguments, all choices), and text that isn't valid UTF-16.
+15. `Bill_of_a_broken_stream_above_its_reservation_is_an_overrun`: `weir.budget.overruns`.
+16. `Break_after_the_first_event_ends_with_stream_interrupted_and_without_done`: reset, end, no JSON, an error event, an event over the limit. No fallback; the row keeps 200 with `stream_interrupted`; settled and logged before the client sees the event (`Broken_stream_is_settled_and_logged_before_the_last_event_is_sent`, added after a mutation of the order survived). **M**
+17. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client; also as `event: error` without a top-level `error`. **M**
+
+Time (limits table)
+
+18. `Silent_stream_is_cut_after_the_idle_timeout`. Comments don't count as an event.
+19. `Stream_with_regular_events_is_not_cut_by_the_idle_timeout` (green today). **M**: a timer that isn't reset turns it red.
+20. `Endless_stream_is_cut_after_the_maximum_time`
+21. `Client_that_stops_reading_is_cut_after_the_maximum_time`: its slot is free again, the breaker doesn't count it.
+22. Unit: both settings must be positive, and the maximum larger than the idle time; shipped values 30 and 600.
+
+Client and breaker (points 11 and 14)
+
+23. `Client_disconnect_cancels_the_upstream_stream`: real handler; log row 499 / `client_disconnected`, the reservation settled. Once while Weir waits for the provider, once while it waits for the client.
+24. `Break_after_the_first_event_counts_as_a_breaker_failure`; `Client_disconnect_and_an_event_over_the_limit_do_not_count_as_breaker_failures` (green today). **M**
+
+MockProvider (a development tool, for trying A2b by hand)
+
+25. `Mock_streams_the_answer_word_by_word_with_usage_when_asked`, `Mock_stream_break_mode_drops_the_connection_in_the_middle`, `Mock_stream_silence_mode_stops_in_the_middle_and_keeps_the_connection`. The two modes answer a request without `stream` like `ok`.
+26. The gateway's `/admin/chaos/mode` knows the two modes; the Console's Chaos tab shows them as two more buttons. No new screen.
+
+A2a tests that change because their interim behaviour ends: the breaks in `StreamSettlementTests` (last event, error code), the two first-event cases that now fall back, and `Stream_that_sends_no_first_event_is_cut_by_the_attempt_timeout`.
+
+Decided while writing the list, within ADR-0007:
+- **A finished answer that loses its connection is a success.** The client gets `[DONE]` from Weir, the log row has no error, the breaker counts nothing. If the client left first, the row is still a 200: the whole answer was produced and its price is known.
+- **`.NET` may read on for up to 2 s or 1 MiB after a half-read response is disposed** (from the A2a reviews). The streaming client's handler gets small limits instead (1 KiB, 250 ms), enough to reuse the connection after a normal end.
+- **`event: error` marks an error event, whatever its data looks like.** A chunk without `choices` stays part of the answer: neither provider sends one, and ending a paid answer over an unknown extra event would cost more than it protects.
+- **The maximum time counts as the provider's failure only while Weir waits for the provider,** not while it waits for a client that reads slowly. Otherwise a client could open the breaker for everyone.
+
+Added after the code and security reviews (2027-01-02):
+- `Break_of_a_stream_whose_client_was_slow_does_not_count_as_a_breaker_failure`: once Weir has waited for the client for more than `StreamIdleSeconds` in all, a break proves nothing against the provider. **M**
+- `Break_that_comes_after_the_circuit_opened_does_not_keep_it_open`: a break is reported only while the circuit is closed. **M**
+- `Text_that_is_not_valid_utf8_is_counted_by_its_length`: reading such a string throws in .NET.
+- Accepted: three broken streams on an otherwise quiet provider open its circuit for everyone, like three timeouts would (SPEC §12).
 
 ## C2 — Budget in micro-USD, per day or month
 
@@ -113,7 +220,8 @@ Status: planned, not started. Added 2026-12-26 after the Open WebUI trial; it mu
 - Change: the provider's status code still goes to the client, but the body is Weir's own message in the OpenAI error shape. What may be kept from the provider's error (e.g. `code`, `param`, which help a client fix its request) is an allow-list, decided at the start of the step; free text from the provider is never on it.
 - The operator still needs the provider's reason. Upstream bodies are never logged today because they can echo request content (SPEC §5.6), so the step also decides what, if anything, is recorded (e.g. the provider's `code` only).
 - Separate from the Kestrel `BadHttpRequestException` mapping in E: that one is about requests Weir can't read, this one about answers it passes on.
-- Test: a fake provider answers 413 with an organization id and a link in the message → the client's body contains neither, the status is still 413, the secondary isn't called, the reservation is released.
+- Since A2a.1 a 413 reaches the client only from the last target. Every other 4xx, and a 413 from an alias's only target, is still passed on as it is.
+- Test: every target answers 413 with an organization id and a link in the message → the client's body contains neither, the status is still 413, the reservation is released. The same for a 400 from the primary, where the secondary isn't called.
 - Touches: `UpstreamResult`, SPEC §5.1 (error table), §5.5, criterion 14.
 
 ## B — Key management

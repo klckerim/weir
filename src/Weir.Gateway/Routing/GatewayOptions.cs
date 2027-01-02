@@ -40,6 +40,12 @@ public sealed class GatewayOptions
     /// </summary>
     public long MaxResponseBodyBytes { get; set; } = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// A streamed event larger than this ends the stream. An event is the only part of a stream that is held in memory;
+    /// the largest one measured was 8,795 bytes, and the longest possible answers need about 680 KiB (ADR-0007).
+    /// </summary>
+    public int MaxStreamEventBytes { get; set; } = 1024 * 1024;
+
     /// <summary>Completion limits for requests that have none of their own (SPEC §5.1, ADR-0008).</summary>
     public CompletionCapOptions CompletionCaps { get; set; } = new();
 
@@ -110,17 +116,31 @@ public sealed class CircuitBreakerOptions
 }
 
 /// <summary>
-/// Seconds as fractional numbers, so tests can use small values. Attempt and overall are measured with the app's
+/// Seconds as fractional numbers, so tests can use small values. All but connect are measured with the app's
 /// <see cref="TimeProvider"/>; connect is <see cref="System.Net.Http.SocketsHttpHandler.ConnectTimeout"/>, which keeps
 /// its own clock.
 /// </summary>
 public sealed class TimeoutOptions
 {
-    /// <summary>One upstream call, from sending the request to the last byte of the response.</summary>
+    /// <summary>One upstream call, from sending the request to the last byte of the response, or to a stream's first event.</summary>
     public double AttemptSeconds { get; set; } = 30;
 
-    /// <summary>All attempts of one request together; when it expires the request ends with a 502.</summary>
+    /// <summary>
+    /// All attempts of one request together, up to a stream's first event; when it expires the request ends with a 502.
+    /// </summary>
     public double OverallSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// A stream whose provider sends no event for this long after the previous one is cut. About 100 times the longest
+    /// wait measured (ADR-0007). Time spent waiting for the client doesn't count.
+    /// </summary>
+    public double StreamIdleSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// A stream is cut this long after its first event. The longest possible answers take about 330 s at the slowest speed
+    /// measured (ADR-0007).
+    /// </summary>
+    public double StreamMaxSeconds { get; set; } = 600;
 
     /// <summary>
     /// Setting up a connection (DNS, TCP, TLS), inside the attempt. The request body isn't sent before the connection
@@ -147,6 +167,10 @@ public sealed class TimeoutOptions
     public TimeSpan Connect => TimeSpan.FromSeconds(ConnectSeconds);
 
     public TimeSpan Overall => TimeSpan.FromSeconds(OverallSeconds);
+
+    public TimeSpan StreamIdle => TimeSpan.FromSeconds(StreamIdleSeconds);
+
+    public TimeSpan StreamMax => TimeSpan.FromSeconds(StreamMaxSeconds);
 }
 
 /// <summary>USD per million tokens. Output covers every billed output token, thinking tokens included.</summary>

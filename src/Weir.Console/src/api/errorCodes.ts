@@ -3,7 +3,6 @@
 // Console_error_code_list_matches_the_gateway fails when this list and ErrorCode.All differ.
 export const errorCodes = [
   'invalid_request',
-  'stream_not_supported',
   'invalid_api_key',
   'model_not_allowed',
   'model_not_found',
@@ -14,6 +13,7 @@ export const errorCodes = [
   'internal_error',
   'upstream_unavailable',
   'upstream_invalid_response',
+  'stream_interrupted',
   'upstream_circuit_open',
   'server_overloaded',
   'service_unavailable',

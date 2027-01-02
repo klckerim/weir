@@ -44,17 +44,16 @@ public static class FinishReasons
                 && reason.ValueKind == JsonValueKind.String
                 && FindKnown(reason) is { } known)
             {
-                if (known == Length)
-                {
-                    return Length;
-                }
-
-                first ??= known;
+                first = Combine(first, known);
             }
         }
 
         return first;
     }
+
+    /// <summary>The reason of several choices together: <c>length</c> if one of them was cut, otherwise the earlier one.</summary>
+    public static string? Combine(string? earlier, string? later) =>
+        later == Length ? Length : earlier ?? later;
 
     private static string? FindKnown(JsonElement reason)
     {
@@ -73,7 +72,7 @@ public static class FinishReasons
 public static class ProviderUsage
 {
     // Duplicate keys are refused: `{"usage":…,"usage":…}` must not let a provider pick the smaller one.
-    private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
+    internal static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
 
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
@@ -127,7 +126,8 @@ public static class ProviderUsage
         }
     }
 
-    private static BilledTokens? Read(JsonElement root)
+    /// <summary>The <c>usage</c> of a completion or of one chunk of a stream; null when it is missing or malformed.</summary>
+    internal static BilledTokens? Read(JsonElement root)
     {
         if (!root.TryGetProperty("usage", out var usage)
             || usage.ValueKind != JsonValueKind.Object

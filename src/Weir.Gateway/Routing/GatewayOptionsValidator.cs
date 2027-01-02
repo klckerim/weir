@@ -110,6 +110,11 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             errors.Add("Weir:MaxResponseBodyBytes must be between 1 and 2147483647.");
         }
 
+        if (options.MaxStreamEventBytes <= 0)
+        {
+            errors.Add("Weir:MaxStreamEventBytes must be positive.");
+        }
+
         if (options.CompletionCaps.Default <= 0)
         {
             errors.Add("Weir:CompletionCaps:Default must be positive.");
@@ -164,6 +169,20 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             // Otherwise the deadline always cuts a hanging attempt first. That isn't the provider's failure, so the
             // breaker would never open for a provider that hangs.
             errors.Add("Weir:Timeouts:OverallSeconds must be greater than Weir:Timeouts:AttemptSeconds.");
+        }
+
+        if (options.Timeouts.StreamIdleSeconds is not (> 0 and <= MaxTimeoutSeconds))
+        {
+            errors.Add($"Weir:Timeouts:StreamIdleSeconds must be greater than 0 and at most {MaxTimeoutSeconds}.");
+        }
+
+        if (options.Timeouts.StreamMaxSeconds is not (> 0 and <= MaxTimeoutSeconds))
+        {
+            errors.Add($"Weir:Timeouts:StreamMaxSeconds must be greater than 0 and at most {MaxTimeoutSeconds}.");
+        }
+        else if (options.Timeouts.StreamMaxSeconds <= options.Timeouts.StreamIdleSeconds)
+        {
+            errors.Add("Weir:Timeouts:StreamMaxSeconds must be greater than Weir:Timeouts:StreamIdleSeconds.");
         }
 
         if (options.Timeouts.ConnectSeconds is not (> 0 and <= MaxTimeoutSeconds))

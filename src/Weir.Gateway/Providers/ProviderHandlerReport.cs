@@ -19,35 +19,40 @@ internal sealed partial class ProviderHandlerReport(
     {
         foreach (var provider in options.Value.Providers.Keys)
         {
-            var name = ProviderClients.ClientName(provider);
-            var chain = new List<string>();
-            HttpMessageHandler? handler = handlers.CreateHandler(name);
-            while (handler is DelegatingHandler delegating)
-            {
-                chain.Add(delegating.GetType().Name);
-                handler = delegating.InnerHandler;
-            }
-
-            var lifetime = factoryOptions.Get(name).HandlerLifetime;
-            if (handler is SocketsHttpHandler sockets)
-            {
-                var target = ProviderOptions.NormalizeBaseUrl(options.Value.Providers[provider].BaseUrl);
-                var proxy = sockets.UseProxy ? (sockets.Proxy ?? HttpClient.DefaultProxy).GetProxy(target) : null;
-                LogSocketsHandler(
-                    provider, string.Join(" > ", chain), sockets.ConnectTimeout, sockets.PooledConnectionLifetime,
-                    sockets.PooledConnectionIdleTimeout, sockets.KeepAlivePingDelay,
-                    proxy is not null && proxy != target ? proxy.GetLeftPart(UriPartial.Authority) : "none", lifetime);
-            }
-            else
-            {
-                LogOtherHandler(provider, handler?.GetType().FullName ?? "null", string.Join(" > ", chain), lifetime);
-            }
+            Report(provider, provider, ProviderClients.ClientName(provider));
+            Report(provider, $"{provider} streaming", ProviderClients.StreamClientName(provider));
         }
 
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private void Report(string provider, string label, string name)
+    {
+        var chain = new List<string>();
+        HttpMessageHandler? handler = handlers.CreateHandler(name);
+        while (handler is DelegatingHandler delegating)
+        {
+            chain.Add(delegating.GetType().Name);
+            handler = delegating.InnerHandler;
+        }
+
+        var lifetime = factoryOptions.Get(name).HandlerLifetime;
+        if (handler is SocketsHttpHandler sockets)
+        {
+            var target = ProviderOptions.NormalizeBaseUrl(options.Value.Providers[provider].BaseUrl);
+            var proxy = sockets.UseProxy ? (sockets.Proxy ?? HttpClient.DefaultProxy).GetProxy(target) : null;
+            LogSocketsHandler(
+                label, string.Join(" > ", chain), sockets.ConnectTimeout, sockets.PooledConnectionLifetime,
+                sockets.PooledConnectionIdleTimeout, sockets.KeepAlivePingDelay,
+                proxy is not null && proxy != target ? proxy.GetLeftPart(UriPartial.Authority) : "none", lifetime);
+        }
+        else
+        {
+            LogOtherHandler(label, handler?.GetType().FullName ?? "null", string.Join(" > ", chain), lifetime);
+        }
+    }
 
     [LoggerMessage(
         Level = LogLevel.Information,

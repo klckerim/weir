@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Encodings.Web;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Polly.CircuitBreaker;
 using Polly.Registry;
 using Weir.Gateway.Routing;
+using Weir.Gateway.Usage;
 
 namespace Weir.Gateway.Providers;
 
@@ -35,16 +37,35 @@ public enum AttemptOutcome
 /// <param name="RequestSent">The request body was handed to the transport in full (ADR-0003).</param>
 /// <param name="TimedOut">The attempt's own timeout (<c>Weir:Timeouts:AttemptSeconds</c>) fired.</param>
 /// <param name="Error">Why there is no response, or why its body couldn't be read; for logs only.</param>
+/// <param name="Stream">
+/// A streaming call's answer, open from its first usable event on (ADR-0007); the caller disposes it.
+/// <see cref="Response"/> has no body then.
+/// </param>
+/// <param name="StreamFailed">A streaming call's 2xx came to nothing before its first usable event (ADR-0007, point 12).</param>
 public sealed record AttemptResult(
-    AttemptOutcome Outcome, bool RequestSent, UpstreamResponse? Response = null, bool TimedOut = false, Exception? Error = null)
+    AttemptOutcome Outcome,
+    bool RequestSent,
+    UpstreamResponse? Response = null,
+    bool TimedOut = false,
+    Exception? Error = null,
+    UpstreamStream? Stream = null,
+    bool StreamFailed = false)
 {
     /// <summary>
-    /// Why a response has no body: its read failed (an <see cref="Error"/>, the attempt timeout included) or it was
-    /// too large. Null when there is a body, or no response.
+    /// Why a response has no body: its stream failed, its read failed (an <see cref="Error"/>, the attempt timeout
+    /// included) or it was too large. Null when there is a body or a stream, or no response.
     /// </summary>
-    public ResponseBody? MissingBody => Response is { Body: null }
-        ? Error is null ? ResponseBody.TooLarge : ResponseBody.ReadFailed
+    public ResponseBody? MissingBody => Response is { Body: null } && Stream is null
+        ? StreamFailed ? ResponseBody.StreamFailed : Error is null ? ResponseBody.TooLarge : ResponseBody.ReadFailed
         : null;
+
+    /// <summary>
+    /// Polly writes an attempt's result into its own log records, so the text must hold nothing of the response
+    /// (<see cref="ProviderForwarder.DescribeReadFailure"/>).
+    /// </summary>
+    public override string ToString() =>
+        $"{Outcome}, status {Response?.StatusCode.ToString(CultureInfo.InvariantCulture) ?? "none"}"
+        + (Error is null ? string.Empty : $", {ProviderForwarder.DescribeReadFailure(Error)}");
 }
 
 /// <summary>
@@ -53,13 +74,17 @@ public sealed record AttemptResult(
 /// </summary>
 public sealed class UpstreamAttempt
 {
-    internal UpstreamAttempt(RouteTarget target, byte[] body)
+    internal UpstreamAttempt(RouteTarget target, byte[] body, bool streaming)
     {
         Target = target;
+        Streaming = streaming;
         Content = new SentTrackingContent(body);
     }
 
     public RouteTarget Target { get; }
+
+    /// <summary>A 2xx is expected as an event stream (ADR-0007).</summary>
+    public bool Streaming { get; }
 
     /// <summary>The request body was handed to the transport in full. It doesn't prove the provider received it.</summary>
     public bool RequestSent => Content.Sent;
@@ -72,20 +97,24 @@ public sealed class ProviderForwarder(
     IHttpClientFactory clientFactory,
     IOptions<GatewayOptions> options,
     TimeProvider timeProvider,
-    ResiliencePipelineProvider<string> pipelines)
+    ResiliencePipelineProvider<string> pipelines,
+    ProviderCircuits circuits)
 {
+    private const string EventStream = "text/event-stream";
+
     // The default encoder escapes HTML-sensitive and non-ASCII characters as \uXXXX: up to 6 bytes for 1, so a 4 MiB
     // body of '<' became a 24 MiB upstream payload. The body is JSON for an API, never HTML, so nothing needs escaping
     // beyond what JSON itself requires (SPEC §12).
     private static readonly JsonSerializerOptions UpstreamJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Rewrites <c>model</c> to the target's model id and serializes the body for one attempt.</summary>
-    public UpstreamAttempt Prepare(RouteTarget target, JsonObject body)
+    /// <param name="streaming">The body has <c>stream: true</c>.</param>
+    public UpstreamAttempt Prepare(RouteTarget target, JsonObject body, bool streaming = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(body);
         body["model"] = target.Model;
-        return new UpstreamAttempt(target, Serialize(body));
+        return new UpstreamAttempt(target, Serialize(body), streaming);
     }
 
     /// <summary>The bytes an attempt sends: compact JSON, non-ASCII text as raw UTF-8.</summary>
@@ -98,6 +127,10 @@ public sealed class ProviderForwarder(
     /// timeout before the status is a failure without a response, a timeout while reading the body leaves the response
     /// without one. Transport failures, timeouts and cancellation come back as a result, never as an exception: an
     /// exception means a bug in Weir.
+    /// <para>
+    /// A streaming call that answers 2xx returns at its first usable event instead, with the rest still to come
+    /// (<see cref="AttemptResult.Stream"/>): until then the attempt timeout applies, afterwards no longer (ADR-0007).
+    /// </para>
     /// </summary>
     /// <remarks>
     /// Runs inside the provider's circuit breaker: while it is open the call is skipped (<see cref="AttemptOutcome.Skipped"/>).
@@ -143,6 +176,30 @@ public sealed class ProviderForwarder(
         };
     }
 
+    /// <summary>
+    /// Counts a stream that the provider broke after its first event as one more failure: the attempt itself was judged,
+    /// as a success, when that event arrived (ADR-0007, point 14). Only while the circuit is closed: after its break time
+    /// the report would take the place of the call that tries the provider again, and keep a healthy one out.
+    /// </summary>
+    public async Task ReportBrokenStreamAsync(string provider)
+    {
+        if (!circuits.IsClosed(provider))
+        {
+            return;
+        }
+
+        var broken = new AttemptResult(AttemptOutcome.NoResponse, RequestSent: true);
+        try
+        {
+            await pipelines.GetPipeline<AttemptResult>(ProviderClients.PipelineKey(provider))
+                .ExecuteAsync(static (result, _) => ValueTask.FromResult(result), broken, CancellationToken.None);
+        }
+        catch (BrokenCircuitException)
+        {
+            // Opened in the meantime: nothing to add.
+        }
+    }
+
     private async Task<AttemptResult> SendOnceAsync(UpstreamAttempt attempt, CancellationToken cancellationToken)
     {
         var target = attempt.Target;
@@ -153,7 +210,9 @@ public sealed class ProviderForwarder(
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         }
 
-        var client = clientFactory.CreateClient(ProviderClients.ClientName(target.Provider));
+        var client = clientFactory.CreateClient(attempt.Streaming
+            ? ProviderClients.StreamClientName(target.Provider)
+            : ProviderClients.ClientName(target.Provider));
         using var timeout = new CancellationTokenSource(options.Value.Timeouts.Attempt, timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         HttpResponseMessage response;
@@ -170,6 +229,11 @@ public sealed class ProviderForwarder(
         {
             return new AttemptResult(
                 AttemptOutcome.NoResponse, attempt.RequestSent, TimedOut: timeout.IsCancellationRequested, Error: exception);
+        }
+
+        if (attempt.Streaming && response.IsSuccessStatusCode)
+        {
+            return await OpenStreamAsync(attempt, response, timeout.Token, linked.Token, cancellationToken);
         }
 
         using (response)
@@ -195,6 +259,75 @@ public sealed class ProviderForwarder(
             return new AttemptResult(
                 AttemptOutcome.Responded, attempt.RequestSent, upstream, TimedOut: timeout.IsCancellationRequested, Error: error);
         }
+    }
+
+    /// <summary>
+    /// Waits for the first event of a 2xx. Usable means a JSON object that isn't an error. An error, <c>[DONE]</c>, the end
+    /// of the stream, a reset or the attempt timeout instead is a failed stream; anything else is a broken answer, like a
+    /// 2xx body that isn't a JSON object. Takes over <paramref name="response"/>.
+    /// </summary>
+    private async Task<AttemptResult> OpenStreamAsync(
+        UpstreamAttempt attempt,
+        HttpResponseMessage response,
+        CancellationToken timeout,
+        CancellationToken linked,
+        CancellationToken cancellationToken)
+    {
+        UpstreamStream? opened = null;
+        // Empty: a body, but not an answer. Null: none that could be read.
+        byte[]? body = [];
+        Exception? error = null;
+        var failed = false;
+        try
+        {
+            if (string.Equals(response.Content.Headers.ContentType?.MediaType, EventStream, StringComparison.OrdinalIgnoreCase))
+            {
+                var events = new SseReader(await response.Content.ReadAsStreamAsync(linked), options.Value.MaxStreamEventBytes);
+                var first = await UpstreamStream.ReadChunkAsync(events, linked);
+                if (first is { Kind: StreamChunkKind.Answer } answer)
+                {
+                    opened = new UpstreamStream(response, events, answer);
+                    body = null;
+                }
+                else if (first?.Kind != StreamChunkKind.Unusable)
+                {
+                    failed = true;
+                    body = null;
+                }
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            return new AttemptResult(AttemptOutcome.Cancelled, attempt.RequestSent);
+        }
+        catch (SseEventTooLargeException)
+        {
+            body = null;
+        }
+        catch (Exception exception) when (IsTransportFailure(exception))
+        {
+            failed = true;
+            body = null;
+            error = exception;
+        }
+        finally
+        {
+            if (opened is null)
+            {
+                response.Dispose();
+            }
+        }
+
+        var upstream = new UpstreamResponse(
+            (int)response.StatusCode, response.Content.Headers.ContentType?.ToString(), response.Headers.RetryAfter, body);
+        return new AttemptResult(
+            AttemptOutcome.Responded,
+            attempt.RequestSent,
+            upstream,
+            TimedOut: error is not null && timeout.IsCancellationRequested,
+            Error: error,
+            Stream: opened,
+            StreamFailed: failed);
     }
 
     /// <summary>The body, or null when it is larger than <paramref name="limit"/>; never buffers more than limit + 1 bytes.</summary>
@@ -223,10 +356,21 @@ public sealed class ProviderForwarder(
     }
 
     /// <summary>
+    /// A failed read for the log: its kind, never its message. .NET quotes an invalid chunk header in the message, and with
+    /// broken framing that is the answer's text (CLAUDE.md: never log content).
+    /// </summary>
+    internal static string DescribeReadFailure(Exception exception) => exception switch
+    {
+        HttpIOException io => $"{nameof(HttpIOException)}: {io.HttpRequestError}",
+        HttpRequestException request => $"{nameof(HttpRequestException)}: {request.HttpRequestError}",
+        _ => exception.GetType().Name,
+    };
+
+    /// <summary>
     /// Connection errors, resets, corrupt (e.g. bad gzip) responses, and cancellations that didn't come from the
     /// caller (the attempt timeout): the provider or the network failed, not Weir.
     /// </summary>
-    private static bool IsTransportFailure(Exception exception) =>
+    internal static bool IsTransportFailure(Exception exception) =>
         exception is HttpRequestException or IOException or InvalidDataException or OperationCanceledException;
 }
 

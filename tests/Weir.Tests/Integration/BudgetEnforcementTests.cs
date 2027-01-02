@@ -533,7 +533,7 @@ public sealed class BudgetEnforcementTests(PostgresFixture postgres)
     [InlineData("""{"model":"nope","messages":[{"role":"user","content":"hi"}]}""", 404, "model_not_found", null)]
     [InlineData("""{"model":"smart","messages":[{"role":"user","content":"hi"}]}""", 403, "model_not_allowed", "smart")]
     [InlineData("{not json", 400, "invalid_request", null)]
-    [InlineData("""{"model":"fast","messages":[{"role":"user","content":"hi"}],"stream":true}""", 400, "stream_not_supported", null)]
+    [InlineData("""{"model":"fast","messages":[{"role":"user","content":"hi"}],"stream":"true"}""", 400, "invalid_request", null)]
     [InlineData("""{"model":"fast","messages":[{"role":"user","content":"hi"}],"max_tokens":0}""", 400, "invalid_request", null)]
     [InlineData("TOO_LARGE", 413, "payload_too_large", null)]
     public async Task Request_rejected_before_a_reservation_gets_one_log_row(

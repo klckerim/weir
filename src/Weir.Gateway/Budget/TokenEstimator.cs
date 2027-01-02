@@ -42,6 +42,9 @@ public sealed class TokenEstimator
     /// <summary>In a run of one character, other tokenizers need a token for about this many characters.</summary>
     private const long RunCharsPerToken = 16;
 
+    /// <summary>Far above any event of a streamed answer; up to about 200 ms of CPU for the worst text.</summary>
+    private const int MaxOutputPieceChars = 262_144;
+
     // Loading the vocabulary is expensive; one instance serves every estimator and request.
     private static readonly Lazy<Tokenizer> O200kBase = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
@@ -282,6 +285,16 @@ public sealed class TokenEstimator
 
             static bool IsPlainSpace(Rune rune) => rune.Value is ' ' or '\t' or '\n';
         }
+    }
+
+    /// <summary>
+    /// The tokens of a piece of an answer, without a margin: what a provider that reports nothing has produced at least
+    /// (ADR-0007, point 10). A piece too long to tokenize quickly counts its UTF-8 bytes, like a long prompt.
+    /// </summary>
+    public static long CountOutput(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return text.Length > MaxOutputPieceChars ? Encoding.UTF8.GetByteCount(text) : CountExactly(text);
     }
 
     private static string? StringOf(JsonNode? node) =>

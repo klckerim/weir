@@ -214,12 +214,15 @@ public sealed class ForwardingTests(PostgresFixture postgres)
         await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadGateway, "api_error", "upstream_unavailable");
     }
 
-    [Fact]
-    public async Task Provider_clients_do_not_follow_redirects_have_no_client_timeout_and_decompress()
+    [Theory]
+    [InlineData(false, DecompressionMethods.All)]
+    [InlineData(true, DecompressionMethods.None)] // compression can hold events back (ADR-0007)
+    public async Task Provider_clients_do_not_follow_redirects_have_no_client_timeout_and_decompress(
+        bool streaming, DecompressionMethods decompression)
     {
         // The real handler, not a fake: the factory is built without test handlers.
         await using var app = new WeirAppFactory(WeirAppFactory.UnreachableDatabase, TestSettings.Gateway());
-        var name = ProviderClients.ClientName("primary");
+        var name = streaming ? ProviderClients.StreamClientName("primary") : ProviderClients.ClientName("primary");
 
         using var handler = app.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(name);
         HttpMessageHandler? current = handler;
@@ -231,7 +234,7 @@ public sealed class ForwardingTests(PostgresFixture postgres)
         var sockets = Assert.IsType<SocketsHttpHandler>(current);
         Assert.False(sockets.AllowAutoRedirect);
         Assert.False(sockets.UseCookies);
-        Assert.Equal(DecompressionMethods.All, sockets.AutomaticDecompression);
+        Assert.Equal(decompression, sockets.AutomaticDecompression);
         using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(name);
         Assert.Equal(Timeout.InfiniteTimeSpan, client.Timeout);
         Assert.Equal($"{TestSettings.PrimaryBaseUrl}/", client.BaseAddress?.AbsoluteUri);

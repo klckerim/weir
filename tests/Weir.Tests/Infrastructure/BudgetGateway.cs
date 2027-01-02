@@ -96,6 +96,16 @@ public sealed class BudgetGateway(
             new StringContent(body, Encoding.UTF8, "application/json"),
             cancellationToken ?? CancellationToken);
 
+    /// <summary>Returns as soon as the headers are there, so the test can read the events as they arrive.</summary>
+    public Task<HttpResponseMessage> PostStreamAsync(string body = StreamSamples.Request, CancellationToken? cancellationToken = null) =>
+        client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            },
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken ?? CancellationToken);
+
     public Task<HttpResponseMessage> PostAsync(HttpContent content) =>
         client.PostAsync("/v1/chat/completions", content, CancellationToken);
 

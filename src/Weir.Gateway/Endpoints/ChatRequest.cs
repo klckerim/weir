@@ -11,16 +11,41 @@ namespace Weir.Gateway.Endpoints;
 /// </summary>
 public sealed class ChatRequest
 {
-    private ChatRequest(JsonObject body, string model)
+    private const string StreamOptions = "stream_options";
+    private const string IncludeUsage = "include_usage";
+
+    private ChatRequest(JsonObject body, string model, bool streaming, bool wantsUsage)
     {
         Body = body;
         Model = model;
+        Streaming = streaming;
+        WantsUsage = wantsUsage;
     }
 
     public JsonObject Body { get; }
 
     /// <summary>The alias the client asked for.</summary>
     public string Model { get; }
+
+    /// <summary><c>stream: true</c>: the answer goes out as server-sent events (ADR-0007).</summary>
+    public bool Streaming { get; }
+
+    /// <summary>The client itself asked for usage in the stream, so it also gets the chunk that holds nothing else.</summary>
+    public bool WantsUsage { get; }
+
+    /// <summary>
+    /// Makes the provider report usage in the stream, whatever the client sent: Gemini reports none otherwise. The
+    /// client's other <c>stream_options</c> stay as they are (ADR-0007).
+    /// </summary>
+    public void AskForUsage()
+    {
+        if (Body[StreamOptions] is not JsonObject options)
+        {
+            Body[StreamOptions] = options = [];
+        }
+
+        options[IncludeUsage] = true;
+    }
 
     /// <summary>
     /// Parses and validates the body; on failure <paramref name="error"/> is the error to answer with. The body is
@@ -87,12 +112,20 @@ public sealed class ChatRequest
             return false;
         }
 
-        if (streaming)
+        var wantsUsage = false;
+        if (streaming && body[StreamOptions] is { } streamOptions)
         {
-            error = new ApiError(
-                StatusCodes.Status400BadRequest, "invalid_request_error", ErrorCode.StreamNotSupported,
-                "Streaming is not supported yet. Send the request with \"stream\": false.");
-            return false;
+            if (streamOptions is not JsonObject options)
+            {
+                error = InvalidRequest($"'{StreamOptions}' must be an object.");
+                return false;
+            }
+
+            if (options[IncludeUsage] is { } include && !(include is JsonValue flag && flag.TryGetValue(out wantsUsage)))
+            {
+                error = InvalidRequest($"'{StreamOptions}.{IncludeUsage}' must be a boolean.");
+                return false;
+            }
         }
 
         if (!CompletionLimits.TryRead(body, out _, out var limitError))
@@ -101,7 +134,7 @@ public sealed class ChatRequest
             return false;
         }
 
-        request = new ChatRequest(body, model);
+        request = new ChatRequest(body, model, streaming, wantsUsage);
         error = null!;
         return true;
     }

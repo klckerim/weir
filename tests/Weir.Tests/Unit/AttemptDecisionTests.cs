@@ -8,6 +8,7 @@ public sealed class AttemptDecisionTests
     private const AttemptAction Return = AttemptAction.Return;
     private const AttemptAction Invalid = AttemptAction.ReturnInvalidResponse;
     private const AttemptAction Fallback = AttemptAction.Fallback;
+    private const AttemptAction FallbackOrReturn = AttemptAction.FallbackOrReturn;
     private const AttemptBudget Usage = AttemptBudget.SettleUsage;
     private const AttemptBudget Estimate = AttemptBudget.SettleEstimate;
     private const AttemptBudget Release = AttemptBudget.Release;
@@ -21,6 +22,8 @@ public sealed class AttemptDecisionTests
     // ...and a body that stalled or broke off after the 2xx status is also a breaker failure.
     [InlineData(200, ResponseBody.ReadFailed, Invalid, Estimate, true, false)]
     [InlineData(299, ResponseBody.Other, Invalid, Estimate, false, false)]
+    // A stream that failed before its first event has answered nothing yet, so another target may (ADR-0007, point 12).
+    [InlineData(200, ResponseBody.StreamFailed, Fallback, Estimate, true, false)]
     // 429, 408, 5xx: next target, released, a breaker failure.
     [InlineData(429, ResponseBody.JsonObject, Fallback, Release, true, false)]
     [InlineData(408, ResponseBody.Other, Fallback, Release, true, false)]
@@ -40,8 +43,12 @@ public sealed class AttemptDecisionTests
     [InlineData(307, ResponseBody.JsonObject, Fallback, Release, false, true)]
     // Any other 4xx blames the request: passed through, released, no fallback, not a breaker failure.
     [InlineData(400, ResponseBody.JsonObject, Return, Release, false, false)]
-    [InlineData(413, ResponseBody.Other, Return, Release, false, false)]
     [InlineData(422, ResponseBody.JsonObject, Return, Release, false, false)]
+    // 413: this request is too large for this provider; another may take it, and the provider is healthy.
+    [InlineData(413, ResponseBody.JsonObject, FallbackOrReturn, Release, false, false)]
+    [InlineData(413, ResponseBody.Other, FallbackOrReturn, Release, false, false)]
+    [InlineData(413, ResponseBody.TooLarge, Fallback, Release, false, false)]
+    [InlineData(413, ResponseBody.ReadFailed, Fallback, Release, false, false)]
     // ...unless there is nothing to pass on (SPEC §5.1: an oversized non-2xx is an attempt failure).
     [InlineData(400, ResponseBody.TooLarge, Fallback, Release, false, false)]
     [InlineData(422, ResponseBody.ReadFailed, Fallback, Release, false, false)]

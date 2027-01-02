@@ -13,4 +13,7 @@ public sealed class MockProviderOptions
 
     /// <summary>How long <c>slow</c> mode waits before answering.</summary>
     public double SlowSeconds { get; set; } = 5;
+
+    /// <summary>The pause between two words of a streamed answer.</summary>
+    public double StreamEventSeconds { get; set; } = 0.1;
 }

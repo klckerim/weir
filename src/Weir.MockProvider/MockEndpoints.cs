@@ -30,6 +30,8 @@ public static partial class MockEndpoints
             .Bind(builder.Configuration.GetSection(MockProviderOptions.SectionName))
             .Validate(options => options.SlowSeconds is > 0 and <= 3600, "MockProvider:SlowSeconds must be in (0, 3600].")
             .Validate(
+                options => options.StreamEventSeconds is >= 0 and <= 3600, "MockProvider:StreamEventSeconds must be in [0, 3600].")
+            .Validate(
                 options => string.IsNullOrEmpty(options.ControlToken)
                     || (options.ControlToken.Length >= MinControlTokenLength && options.ControlToken.Trim() == options.ControlToken),
                 $"MockProvider:ControlToken must be empty (control endpoint off) or at least {MinControlTokenLength} characters without surrounding whitespace.")
@@ -60,7 +62,7 @@ public static partial class MockEndpoints
     private static async Task<IResult> ChatCompletionAsync(
         HttpContext context, MockState state, TimeProvider clock, IOptions<MockProviderOptions> options)
     {
-        // Only `model` is read. Nothing from the request is logged (CLAUDE.md: never log prompt content).
+        // Only `model` and the streaming switches are read. Nothing from the request is logged (CLAUDE.md: never log prompt content).
         var body = await ReadCappedAsync(context, MaxCompletionBodyBytes);
         if (body is null)
         {
@@ -75,7 +77,8 @@ public static partial class MockEndpoints
         }
 
         // One snapshot per request: a mode switch mid-request doesn't change this answer.
-        switch (state.Mode)
+        var mode = state.Mode;
+        switch (mode)
         {
             case MockMode.RateLimited:
                 context.Response.Headers.RetryAfter = "1";
@@ -91,6 +94,11 @@ public static partial class MockEndpoints
                 // Never answers; ends when the caller gives up (the request is aborted).
                 await Task.Delay(Timeout.InfiniteTimeSpan, clock, context.RequestAborted);
                 break;
+        }
+
+        if (IsTrue(body, "stream"))
+        {
+            return new MockStream(model, withUsage: IsTrue(body, "stream_options", "include_usage"), mode, clock, options);
         }
 
         return Results.Ok(new MockCompletion(
@@ -194,6 +202,22 @@ public static partial class MockEndpoints
         {
             return null;
         }
+    }
+
+    /// <summary>Whether the property at this path is the literal <c>true</c>.</summary>
+    private static bool IsTrue(byte[] body, params string[] path)
+    {
+        using var json = JsonDocument.Parse(body); // parsed before, for `model`
+        var value = json.RootElement;
+        foreach (var name in path)
+        {
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out value))
+            {
+                return false;
+            }
+        }
+
+        return value.ValueKind == JsonValueKind.True;
     }
 
     private static IResult TooLarge(int limit) =>

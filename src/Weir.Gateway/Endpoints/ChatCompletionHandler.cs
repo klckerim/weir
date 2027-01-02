@@ -129,6 +129,11 @@ public sealed partial class ChatCompletionHandler(
         // From here on the body has a completion limit, and the reservation is computed from that body: the provider can't
         // bill more output than was reserved (ADR-0008).
         call.CapApplied = CompletionLimits.ApplyCap(request.Body, aliases.CompletionCap(request.Model));
+        if (request.Streaming)
+        {
+            request.AskForUsage();
+        }
+
         CompletionLimits.TryRead(request.Body, out var limits, out _);
         call.Limits = limits;
         var estimate = estimator.Estimate(request.Body);
@@ -249,12 +254,13 @@ public sealed partial class ChatCompletionHandler(
                     leaving = null;
                 }
 
-                attempt = forwarder.Prepare(target, request.Body);
+                attempt = forwarder.Prepare(target, request.Body, request.Streaming);
                 var previousTarget = call.Target;
                 call.Target = target;
                 call.Attempts++;
                 var attemptStarted = timeProvider.GetTimestamp();
                 var result = await forwarder.SendAsync(attempt, stop.Token);
+                using var stream = result.Stream;
 
                 if (result.Outcome == AttemptOutcome.Skipped)
                 {
@@ -287,26 +293,30 @@ public sealed partial class ChatCompletionHandler(
                     return UpstreamUnavailable.ToResult();
                 }
 
-                var (decision, reported, finishReason) = Decide(target, result);
+                var (decision, reported, finishReason) = Decide(target, result, request.Streaming);
                 metrics.UpstreamAttempted(target, attemptDuration, AttemptMetrics.ErrorType(result, decision));
                 var upstream = result.Response;
                 switch (decision.Action)
                 {
+                    case AttemptAction.Return when stream is not null:
+                        // The client gets its first byte from here on: no fallback any more (ADR-0007).
+                        call.FallbackUsed = index > 0;
+                        finished = true;
+                        await RelayAsync(context, call, held, target, upstream!.StatusCode, stream, estimate, request.WantsUsage);
+                        return Results.Empty;
+
                     case AttemptAction.Return when upstream!.StatusCode is >= 200 and < 300:
                         {
-                            var billed = reported ?? estimated;
                             call.FallbackUsed = index > 0;
                             finished = true;
-                            var remaining = await SettleAsync(call, held, billed.Total, Log(
-                                call, upstream.StatusCode, errorCode: null, billed, usageEstimated: reported is null,
-                                prices.CostUsd(target, billed), finishReason));
-                            RecordBilled(call, target, billed);
-                            metrics.AnswerFinished(call.Alias!, target, finishReason, call.CapApplied);
-                            metrics.Settled(target, estimate, billed);
+                            var remaining = await SettleAnswerAsync(
+                                call, held, target, upstream.StatusCode, estimate, reported ?? estimated,
+                                usageEstimated: reported is null, finishReason);
                             return new UpstreamResult(upstream, target, call.Attempts, remaining);
                         }
 
                     case AttemptAction.Return:
+                    case AttemptAction.FallbackOrReturn when index == targets.Count - 1:
                         call.FallbackUsed = index > 0;
                         finished = true;
                         await ReleaseAsync(call, held, Log(call, upstream!.StatusCode, UpstreamClientError));
@@ -321,7 +331,7 @@ public sealed partial class ChatCompletionHandler(
                             call, held, decision, estimated, UpstreamInvalidResponse.StatusCode, UpstreamInvalidResponse.Code);
                         return UpstreamInvalidResponse.ToResult();
 
-                    case AttemptAction.Fallback when index < targets.Count - 1:
+                    case AttemptAction.Fallback or AttemptAction.FallbackOrReturn when index < targets.Count - 1:
                         leaving = (target.Provider, AttemptMetrics.FallbackReason(result));
                         if (decision.Budget == AttemptBudget.SettleEstimate)
                         {
@@ -384,8 +394,25 @@ public sealed partial class ChatCompletionHandler(
         }
     }
 
+    /// <summary>
+    /// Settles a whole answer. <paramref name="billed"/> is the usage the provider reported, or an estimate when it
+    /// reported none. Returns the remaining budget like <see cref="SettleAsync"/>.
+    /// </summary>
+    private async Task<long?> SettleAnswerAsync(
+        Call call, Reservation reservation, RouteTarget target, int statusCode, TokenEstimate estimate, BilledTokens billed,
+        bool usageEstimated, string? finishReason)
+    {
+        var remaining = await SettleAsync(call, reservation, billed.Total, Log(
+            call, statusCode, errorCode: null, billed, usageEstimated, prices.CostUsd(target, billed), finishReason));
+        RecordBilled(call, target, billed);
+        metrics.AnswerFinished(call.Alias!, target, finishReason, call.CapApplied);
+        metrics.Settled(target, estimate, billed);
+        return remaining;
+    }
+
     /// <summary>Applies the decision table (SPEC §5.5) to an attempt that wasn't cancelled, and logs what it saw.</summary>
-    private (AttemptDecision Decision, BilledTokens? Reported, string? FinishReason) Decide(RouteTarget target, AttemptResult result)
+    private (AttemptDecision Decision, BilledTokens? Reported, string? FinishReason) Decide(
+        RouteTarget target, AttemptResult result, bool streaming)
     {
         if (result.Response is not { } upstream)
         {
@@ -397,6 +424,7 @@ public sealed partial class ChatCompletionHandler(
         string? finishReason = null;
         var body = upstream.Body switch
         {
+            null when result.Stream is not null => ResponseBody.JsonObject, // its first event is one
             null => result.MissingBody!.Value,
             // A non-2xx body's shape doesn't change the decision; only whether there is one to pass on.
             _ when upstream.StatusCode is < 200 or >= 300 => ResponseBody.Other,
@@ -405,13 +433,24 @@ public sealed partial class ChatCompletionHandler(
         var decision = AttemptDecision.ForResponse(upstream.StatusCode, body);
 
         // Upstream bodies are never logged: they can echo request content.
-        if (upstream.Body is null)
+        if (upstream.Body is null && result.Stream is null)
         {
-            LogUpstreamUnreadable(logger, result.Error, target.Provider, upstream.StatusCode);
+            LogUpstreamUnreadable(
+                logger, target.Provider, upstream.StatusCode,
+                result.Error is { } error ? ProviderForwarder.DescribeReadFailure(error)
+                    : result.StreamFailed ? "its stream ended or reported an error before the first event"
+                    : "larger than its limit");
         }
         else if (decision.Action == AttemptAction.ReturnInvalidResponse)
         {
-            LogUpstreamInvalidResponse(logger, target.Provider, upstream.StatusCode);
+            if (streaming)
+            {
+                LogUpstreamInvalidStream(logger, target.Provider, upstream.StatusCode);
+            }
+            else
+            {
+                LogUpstreamInvalidResponse(logger, target.Provider, upstream.StatusCode);
+            }
         }
         else if (upstream.StatusCode is < 200 or >= 300)
         {
@@ -727,8 +766,8 @@ public sealed partial class ChatCompletionHandler(
         Message = "Overall deadline expired during the call to {Provider} (request sent: {RequestSent}); answering 502")]
     private static partial void LogDeadlineExpired(ILogger logger, string provider, bool requestSent);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode} with a body that couldn't be read")]
-    private static partial void LogUpstreamUnreadable(ILogger logger, Exception? exception, string provider, int statusCode);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode} with a body that couldn't be read ({Reason})")]
+    private static partial void LogUpstreamUnreadable(ILogger logger, string provider, int statusCode, string reason);
 
     [LoggerMessage(
         Level = LogLevel.Warning, EventName = "provider_config_error",
@@ -743,6 +782,11 @@ public sealed partial class ChatCompletionHandler(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Upstream {Provider} answered {StatusCode} with a body that isn't a JSON object")]
     private static partial void LogUpstreamInvalidResponse(ILogger logger, string provider, int statusCode);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Upstream {Provider} answered {StatusCode} to a streaming request, but not with a stream that starts with an answer")]
+    private static partial void LogUpstreamInvalidStream(ILogger logger, string provider, int statusCode);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read the remaining budget for a refusal's message")]
     private static partial void LogBudgetReadFailed(ILogger logger, Exception exception);

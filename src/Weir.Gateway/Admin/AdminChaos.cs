@@ -23,7 +23,8 @@ public static partial class AdminChaos
     public const int MaxResponseBytes = 4096;
 
     /// <summary>MockProvider's modes (SPEC §5.8).</summary>
-    public static readonly IReadOnlyList<string> Modes = ["ok", "rate_limited", "server_error", "slow", "hang"];
+    public static readonly IReadOnlyList<string> Modes =
+        ["ok", "rate_limited", "server_error", "slow", "hang", "stream_break", "stream_silence"];
 
     private static readonly Uri ControlPath = new("_control/mode", UriKind.Relative);
 

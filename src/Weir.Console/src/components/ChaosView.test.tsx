@@ -42,8 +42,8 @@ describe('chaos panel (SPEC §14.6 screen 4)', () => {
     expect(within(card('mock-b')).getByText('server_error', { selector: '.badge' })).toHaveClass('badge-warning');
     expect(card('mock-b')).toHaveTextContent('Answers 500. Weir moves on to the next target');
 
-    // Five modes per mock; the current one is pressed.
-    expect(within(card('mock')).getAllByRole('button')).toHaveLength(5);
+    // Seven modes per mock; the current one is pressed.
+    expect(within(card('mock')).getAllByRole('button')).toHaveLength(7);
     expect(modeButton('mock', 'ok')).toHaveAttribute('aria-pressed', 'true');
     expect(modeButton('mock', 'server_error')).toHaveAttribute('aria-pressed', 'false');
     expect(modeButton('mock-b', 'server_error')).toHaveAttribute('aria-pressed', 'true');

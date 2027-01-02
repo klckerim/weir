@@ -124,17 +124,6 @@ public sealed class ChatCompletionsValidationTests(PostgresFixture postgres)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Streaming_request_returns_400_stream_not_supported()
-    {
-        await using var gateway = await StartAsync();
-
-        using var response = await gateway.PostAsync($$"""{"model":"fast","messages":{{ValidMessages}},"stream":true}""");
-
-        await OpenAiErrorAssert.HasErrorAsync(
-            response, HttpStatusCode.BadRequest, "invalid_request_error", "stream_not_supported");
-    }
-
     [Theory]
     [InlineData("false")]
     [InlineData("null")]

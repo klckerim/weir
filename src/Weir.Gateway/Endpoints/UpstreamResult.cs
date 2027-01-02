@@ -20,9 +20,7 @@ public sealed class UpstreamResult(UpstreamResponse upstream, RouteTarget target
         var body = upstream.Body ?? throw new InvalidOperationException("A provider response without a body can't be returned.");
         var response = context.Response;
         response.StatusCode = upstream.StatusCode;
-        response.Headers["x-weir-provider"] = target.Provider;
-        response.Headers["x-weir-model"] = target.Model;
-        response.Headers["x-weir-attempts"] = attempts.ToString(CultureInfo.InvariantCulture);
+        WriteWeirHeaders(response, target, attempts);
         if (budgetRemaining is { } remaining && upstream.StatusCode is >= 200 and < 300)
         {
             response.Headers["x-weir-budget-remaining"] = remaining.ToString(CultureInfo.InvariantCulture);
@@ -52,6 +50,14 @@ public sealed class UpstreamResult(UpstreamResponse upstream, RouteTarget target
 
         response.ContentLength = body.Length;
         await response.Body.WriteAsync(body, context.RequestAborted);
+    }
+
+    /// <summary>What every answer that came from a provider says about its way through Weir.</summary>
+    public static void WriteWeirHeaders(HttpResponse response, RouteTarget target, int attempts)
+    {
+        response.Headers["x-weir-provider"] = target.Provider;
+        response.Headers["x-weir-model"] = target.Model;
+        response.Headers["x-weir-attempts"] = attempts.ToString(CultureInfo.InvariantCulture);
     }
 
     private static bool IsJson(byte[] body)

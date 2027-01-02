@@ -2,8 +2,8 @@
 #
 #   1. Start Weir:         dotnet run --project src/Weir.AppHost      (gateway on http://localhost:5080)
 #   2. Start Open WebUI:   docker compose -f samples/open-webui/docker-compose.yml up -d
-#   3. Open http://localhost:3000, create the admin account, enter a Weir tenant key in the
-#      connection settings and turn streaming off: samples/open-webui/README.md.
+#   3. Open http://localhost:3000, create the admin account and enter a Weir tenant key in the
+#      connection settings: samples/open-webui/README.md.
 #
 # The Weir key is entered by hand in Open WebUI and never written to this file. Open WebUI keeps it, and the chats,
 # in its own volume (open-webui-data): that is the client's data, not Weir's.

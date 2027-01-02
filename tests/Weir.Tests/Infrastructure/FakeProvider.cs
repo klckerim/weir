@@ -51,6 +51,9 @@ public sealed class FakeProvider : HttpMessageHandler
     public FakeProvider RespondWith(HttpStatusCode status, string body, string contentType = "application/json") =>
         RespondWith(_ => new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, contentType) });
 
+    /// <summary>Answers every call with this whole event stream.</summary>
+    public FakeProvider StreamWith(params string[] data) => RespondWith(_ => EventStream(data));
+
     /// <summary>Fails the call after the body was read (unless <see cref="WithoutReadingBody"/>).</summary>
     public FakeProvider Throw(Exception exception) => RespondWith(_ => throw exception);
 
@@ -72,6 +75,12 @@ public sealed class FakeProvider : HttpMessageHandler
         content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
         return new HttpResponseMessage(status) { Content = content };
     }
+
+    /// <summary>A whole event stream, one <c>data</c> line per item. <see cref="ScriptedStream"/> sends one step by step.</summary>
+    public static HttpResponseMessage EventStream(params string[] data) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(ScriptedStream.Events(data), Encoding.UTF8, "text/event-stream"),
+    };
 
     public static HttpResponseMessage Json(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
