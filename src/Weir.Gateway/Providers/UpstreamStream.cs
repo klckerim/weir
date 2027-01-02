@@ -23,11 +23,14 @@ public sealed class UpstreamStream : IDisposable
 
     /// <summary>
     /// The next event, or null when the provider closed the stream. Neither the attempt timeout nor the overall deadline
-    /// applies any more.
+    /// applies any more; the caller's token carries the stream's own limits.
     /// </summary>
     /// <exception cref="SseEventTooLargeException">An event is larger than <c>Weir:MaxStreamEventBytes</c>.</exception>
     public async ValueTask<StreamChunk?> ReadAsync(CancellationToken cancellationToken) =>
-        await _events.ReadAsync(cancellationToken) is { } data ? StreamChunk.Parse(data) : null;
+        await ReadChunkAsync(_events, cancellationToken);
+
+    internal static async ValueTask<StreamChunk?> ReadChunkAsync(SseReader events, CancellationToken cancellationToken) =>
+        await events.ReadAsync(cancellationToken) is { } data ? StreamChunk.Parse(data, events.IsErrorEvent) : null;
 
     public void Dispose() => _response.Dispose();
 }

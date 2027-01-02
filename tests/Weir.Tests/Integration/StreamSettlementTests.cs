@@ -12,8 +12,8 @@ using Weir.Tests.Infrastructure;
 namespace Weir.Tests.Integration;
 
 /// <summary>
-/// What a stream costs the tenant and what it leaves in the log (ADR-0007, points 6, 7 and 15). How a broken stream is
-/// billed exactly (point 10) comes with ROADMAP A2b; until then every break costs the reservation.
+/// What a stream costs the tenant and what it leaves in the log (ADR-0007, points 6, 7 and 15). Streams that break:
+/// <see cref="StreamBreakTests"/>.
 /// </summary>
 public sealed class StreamSettlementTests(PostgresFixture postgres)
 {
@@ -267,7 +267,7 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
             await using var events = await EventReader.OpenAsync(response);
             Assert.NotNull(await events.NextAsync());
             more.SetResult();
-            Assert.Empty(await events.RestAsync());
+            Assert.Contains("stream_interrupted", Assert.Single(await events.RestAsync()), StringComparison.Ordinal);
         }
         else
         {
@@ -281,90 +281,6 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
         var hex = BitConverter.ToString(Encoding.ASCII.GetBytes("marker-77c1"));
         Assert.DoesNotContain(recorder.Records, r =>
             r.Text.Contains(hex, StringComparison.OrdinalIgnoreCase) || r.Text.Contains(Marker, StringComparison.Ordinal));
-    }
-
-    /// <summary>After the first event; each one leaves the client without <c>[DONE]</c>.</summary>
-    public enum Break
-    {
-        Reset,
-        EndWithoutDone,
-        NotJson,
-        ErrorEvent,
-    }
-
-    [Theory]
-    [InlineData(Break.Reset, "upstream_unavailable")]
-    [InlineData(Break.EndWithoutDone, "upstream_unavailable")]
-    [InlineData(Break.NotJson, "upstream_invalid_response")]
-    [InlineData(Break.ErrorEvent, "upstream_invalid_response")]
-    public async Task Broken_stream_settles_the_reservation_and_leaves_nothing_reserved(Break kind, string errorCode)
-    {
-        // Gemini's shape: a usage has already come, smaller than the reservation. It must not be taken for the bill.
-        var first = StreamSamples.WithUsage("Hel", prompt: 38, completion: 1, total: 1_088);
-        var stream = new ScriptedStream();
-        var secondary = new FakeProvider().StreamWith(StreamSamples.Groq);
-        await using var gateway = await BudgetGateway.StartAsync(
-            postgres, new FakeProvider().RespondWith(_ => stream.Response()), secondary: secondary);
-        var estimate = gateway.Estimate(StreamSamples.Request);
-        await stream.SendAsync(first);
-        using var response = await gateway.PostStreamAsync();
-        await using var events = await EventReader.OpenAsync(response);
-        Assert.Equal(first, await events.NextAsync());
-
-        switch (kind)
-        {
-            case Break.Reset:
-                stream.End(new IOException("connection reset"));
-                break;
-            case Break.EndWithoutDone:
-                stream.End();
-                break;
-            case Break.NotJson:
-                await stream.SendAsync("oops");
-                break;
-            case Break.ErrorEvent:
-                await stream.SendAsync("""{"error":{"message":"Rate limit reached in organization org_secret"}}""");
-                break;
-        }
-
-        // The stream simply ends; what the client gets to know about the break comes with A2b.
-        Assert.Empty(await events.RestAsync());
-        Assert.Empty(secondary.Requests); // the client already has a part of the answer
-        var row = await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 200);
-        Assert.Equal(errorCode, row.ErrorCode);
-    }
-
-    [Fact]
-    public async Task Broken_stream_of_a_client_that_left_settles_the_reservation_and_leaves_nothing_reserved()
-    {
-        var first = StreamSamples.WithUsage("Hel", prompt: 38, completion: 1, total: 1_088);
-        var stream = new ScriptedStream();
-        await using var gateway = await BudgetGateway.StartAsync(
-            postgres, new FakeProvider().RespondWith(_ => stream.Response()));
-        var estimate = gateway.Estimate(StreamSamples.Request);
-        await stream.SendAsync(first);
-        using (var response = await gateway.PostStreamAsync())
-        {
-            await using var events = await EventReader.OpenAsync(response);
-            Assert.Equal(first, await events.NextAsync());
-        }
-
-        var row = await AssertReservationSettledAsync(gateway, estimate, ChatCompletionHandler.ClientClosedRequest);
-        Assert.Equal(ErrorCode.ClientDisconnected.Value, row.ErrorCode);
-    }
-
-    [Fact]
-    public async Task Event_over_the_size_limit_ends_the_stream_and_settles_the_reservation()
-    {
-        var first = StreamSamples.Content("Hello");
-        await using var gateway = await StartWithEventLimitAsync(
-            new FakeProvider().StreamWith(first, StreamSamples.Content(new string('x', 2_000)), StreamSamples.GroqFinish, StreamSamples.Done));
-        var estimate = gateway.Estimate(StreamSamples.Request);
-
-        using var response = await gateway.PostAsync(StreamSamples.Request);
-
-        Assert.Equal(ScriptedStream.Events(first), await response.Content.ReadAsStringAsync(CancellationToken));
-        await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 200);
     }
 
     [Fact]
@@ -386,9 +302,6 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
     [InlineData("application/json", """{"id":"c1","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}""")]
     [InlineData("text/event-stream", "data: hello\n\n")]
     [InlineData("text/event-stream", "data: [1]\n\n")]
-    // These two fall back once A2b is built (ADR-0007, point 12); until then they are broken answers like the others.
-    [InlineData("text/event-stream", "data: {\"error\":{\"message\":\"org_secret\"}}\n\n")]
-    [InlineData("text/event-stream", "data: [DONE]\n\n")]
     public async Task Success_status_without_a_usable_first_event_returns_502_and_settles_the_reservation(string contentType, string body)
     {
         var secondary = new FakeProvider().StreamWith(StreamSamples.Groq);
@@ -399,7 +312,6 @@ public sealed class StreamSettlementTests(PostgresFixture postgres)
         using var response = await gateway.PostAsync(StreamSamples.Request);
 
         await OpenAiErrorAssert.HasErrorAsync(response, HttpStatusCode.BadGateway, "api_error", "upstream_invalid_response");
-        Assert.DoesNotContain("org_secret", await response.Content.ReadAsStringAsync(CancellationToken), StringComparison.Ordinal);
         Assert.Empty(secondary.Requests);
         await AssertReservationSettledAsync(gateway, estimate, expectedStatus: 502);
     }

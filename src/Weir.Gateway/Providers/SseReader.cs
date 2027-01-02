@@ -6,9 +6,10 @@ namespace Weir.Gateway.Providers;
 public sealed class SseEventTooLargeException() : Exception("The event is larger than Weir:MaxStreamEventBytes.");
 
 /// <summary>
-/// Reads the <c>data</c> of server-sent events (ADR-0007). Comments and other fields (<c>event</c>, <c>id</c>,
-/// <c>retry</c>) are skipped: no chat completion uses them. Written by hand because the framework's <c>SseParser</c> has no
-/// limit on an event's size, and an event is the only part of a stream that is held in memory.
+/// Reads the <c>data</c> of server-sent events (ADR-0007). Of <c>event</c> only the name <c>error</c> matters; comments and
+/// the other fields (<c>id</c>, <c>retry</c>) are skipped: no chat completion uses them. Written by hand because the
+/// framework's <c>SseParser</c> has no limit on an event's size, and an event is the only part of a stream that is held in
+/// memory.
 /// </summary>
 /// <param name="maxEventBytes">
 /// The <c>data</c> lines of one event together, framing included. Never more than this and the blank line after it is
@@ -34,6 +35,9 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
     private bool _firstLine = true;
     private bool _ended;
 
+    /// <summary>The event <see cref="ReadAsync"/> returned last is named <c>error</c>, whatever its data looks like.</summary>
+    public bool IsErrorEvent { get; private set; }
+
     /// <summary>
     /// The next event's data (several <c>data</c> lines joined with a line feed), valid until the next call; null at the
     /// end of the stream. A last event without the blank line after it counts.
@@ -42,6 +46,7 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
     public async ValueTask<ReadOnlyMemory<byte>?> ReadAsync(CancellationToken cancellationToken)
     {
         _data.ResetWrittenCount();
+        IsErrorEvent = false;
         // The event's data lines so far, with their framing.
         long eventBytes = 0;
         var hasData = false;
@@ -59,8 +64,13 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
                     // An event without data is none.
                     eventBytes = 0;
                     hasData = false;
+                    IsErrorEvent = false;
                 }
-                else if (TryGetData(line.Span, out var data))
+                else if (TryGetField(line.Span, "event"u8, out var name))
+                {
+                    IsErrorEvent = name.SequenceEqual("error"u8);
+                }
+                else if (TryGetField(line.Span, "data"u8, out var data))
                 {
                     eventBytes += lineBytes;
                     if (eventBytes > maxEventBytes)
@@ -129,15 +139,15 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
         return true;
     }
 
-    private static bool TryGetData(ReadOnlySpan<byte> line, out ReadOnlySpan<byte> data)
+    private static bool TryGetField(ReadOnlySpan<byte> line, ReadOnlySpan<byte> field, out ReadOnlySpan<byte> value)
     {
-        data = default;
-        if (!line.StartsWith("data"u8))
+        value = default;
+        if (!line.StartsWith(field))
         {
             return false;
         }
 
-        line = line["data".Length..];
+        line = line[field.Length..];
         if (line.IsEmpty)
         {
             return true;
@@ -148,10 +158,10 @@ public sealed class SseReader(Stream stream, int maxEventBytes)
             return false; // another field, e.g. "database"
         }
 
-        data = line[1..];
-        if (!data.IsEmpty && data[0] == ' ')
+        value = line[1..];
+        if (!value.IsEmpty && value[0] == ' ')
         {
-            data = data[1..];
+            value = value[1..];
         }
 
         return true;

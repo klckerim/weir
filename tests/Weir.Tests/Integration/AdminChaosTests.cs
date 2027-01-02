@@ -30,6 +30,8 @@ public sealed class AdminChaosTests(PostgresFixture postgres)
     [InlineData("""{"target":"a","mode":"slow"}""", "a", "slow")]
     [InlineData("""{"mode":"rate_limited","target":"b"}""", "b", "rate_limited")]
     [InlineData("""{"mode":"ok","target":"b"}""", "b", "ok")]
+    [InlineData("""{"mode":"stream_break"}""", "a", "stream_break")]
+    [InlineData("""{"mode":"stream_silence","target":"b"}""", "b", "stream_silence")]
     public async Task Chaos_mode_post_forwards_the_mode_to_the_selected_mock_provider_with_its_control_token(
         string body, string target, string mode)
     {

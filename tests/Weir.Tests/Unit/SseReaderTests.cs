@@ -28,6 +28,26 @@ public sealed class SseReaderTests
         Assert.Equal(["one", "two"], await ReadAsync(stream, bytesPerRead: 1));
     }
 
+    [Theory]
+    [InlineData("event: error\ndata: one\n\n", true)]
+    [InlineData("event:error\r\ndata: one\r\n\r\n", true)]
+    [InlineData("data: one\nevent: error\n\n", true)]
+    [InlineData("data: one\nevent: error", true)]
+    [InlineData("event: message\ndata: one\n\n", false)]
+    [InlineData("event: error\nevent: message\ndata: one\n\n", false)] // the last one names the event
+    [InlineData("event: error\n\ndata: one\n\n", false)] // an event without data is none, and its name goes with it
+    [InlineData("events: error\ndata: one\n\n", false)]
+    public async Task Says_whether_the_event_is_named_error(string stream, bool isError)
+    {
+        using var source = new MemoryStream(Encoding.UTF8.GetBytes(stream + (stream.EndsWith("\n\n", StringComparison.Ordinal) ? "data: two\n\n" : "")));
+        var reader = new SseReader(source, Limit);
+
+        Assert.NotNull(await reader.ReadAsync(CancellationToken));
+        Assert.Equal(isError, reader.IsErrorEvent);
+        await reader.ReadAsync(CancellationToken);
+        Assert.False(reader.IsErrorEvent); // never kept for the next event
+    }
+
     [Fact]
     public async Task Keeps_everything_after_the_first_space()
     {

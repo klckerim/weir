@@ -225,6 +225,13 @@ public sealed class GatewayOptionsTests
         var bodyRead = ValidOptions();
         bodyRead.Timeouts.BodyReadSeconds = seconds;
 
+        var idle = ValidOptions();
+        idle.Timeouts.StreamIdleSeconds = seconds;
+        var longest = ValidOptions();
+        longest.Timeouts.StreamMaxSeconds = seconds;
+
+        AssertFails(idle, "Weir:Timeouts:StreamIdleSeconds");
+        AssertFails(longest, "Weir:Timeouts:StreamMaxSeconds");
         AssertFails(attempt, "Weir:Timeouts:AttemptSeconds");
         AssertFails(overall, "Weir:Timeouts:OverallSeconds");
         AssertFails(connect, "Weir:Timeouts:ConnectSeconds");
@@ -284,6 +291,18 @@ public sealed class GatewayOptionsTests
         options.Timeouts.OverallSeconds = overall;
 
         AssertFails(options, "Weir:Timeouts:OverallSeconds must be greater than Weir:Timeouts:AttemptSeconds");
+    }
+
+    [Theory]
+    [InlineData(30, 30)]
+    [InlineData(30, 20)]
+    public void Maximum_stream_time_must_be_longer_than_the_idle_time(double idle, double longest)
+    {
+        var options = ValidOptions();
+        options.Timeouts.StreamIdleSeconds = idle;
+        options.Timeouts.StreamMaxSeconds = longest;
+
+        AssertFails(options, "Weir:Timeouts:StreamMaxSeconds must be greater than Weir:Timeouts:StreamIdleSeconds");
     }
 
     [Fact]

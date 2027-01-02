@@ -55,7 +55,15 @@ export interface TenantRow {
 }
 
 /** MockProvider's modes (SPEC §5.8), in the order the chaos panel shows them. */
-export const chaosModes = ['ok', 'rate_limited', 'server_error', 'slow', 'hang'] as const;
+export const chaosModes = [
+  'ok',
+  'rate_limited',
+  'server_error',
+  'slow',
+  'hang',
+  'stream_break',
+  'stream_silence',
+] as const;
 export type ChaosMode = (typeof chaosModes)[number];
 
 /** A MockProvider the gateway can switch (SPEC §14.4): `a` = provider `mock`, `b` = `mock-b` (§14.5). */

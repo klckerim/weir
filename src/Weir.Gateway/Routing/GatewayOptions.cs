@@ -116,7 +116,7 @@ public sealed class CircuitBreakerOptions
 }
 
 /// <summary>
-/// Seconds as fractional numbers, so tests can use small values. Attempt and overall are measured with the app's
+/// Seconds as fractional numbers, so tests can use small values. All but connect are measured with the app's
 /// <see cref="TimeProvider"/>; connect is <see cref="System.Net.Http.SocketsHttpHandler.ConnectTimeout"/>, which keeps
 /// its own clock.
 /// </summary>
@@ -129,6 +129,18 @@ public sealed class TimeoutOptions
     /// All attempts of one request together, up to a stream's first event; when it expires the request ends with a 502.
     /// </summary>
     public double OverallSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// A stream whose provider sends no event for this long after the previous one is cut. About 100 times the longest
+    /// wait measured (ADR-0007). Time spent waiting for the client doesn't count.
+    /// </summary>
+    public double StreamIdleSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// A stream is cut this long after its first event. The longest possible answers take about 330 s at the slowest speed
+    /// measured (ADR-0007).
+    /// </summary>
+    public double StreamMaxSeconds { get; set; } = 600;
 
     /// <summary>
     /// Setting up a connection (DNS, TCP, TLS), inside the attempt. The request body isn't sent before the connection
@@ -155,6 +167,10 @@ public sealed class TimeoutOptions
     public TimeSpan Connect => TimeSpan.FromSeconds(ConnectSeconds);
 
     public TimeSpan Overall => TimeSpan.FromSeconds(OverallSeconds);
+
+    public TimeSpan StreamIdle => TimeSpan.FromSeconds(StreamIdleSeconds);
+
+    public TimeSpan StreamMax => TimeSpan.FromSeconds(StreamMaxSeconds);
 }
 
 /// <summary>USD per million tokens. Output covers every billed output token, thinking tokens included.</summary>

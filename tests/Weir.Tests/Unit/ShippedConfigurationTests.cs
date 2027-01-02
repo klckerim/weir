@@ -71,6 +71,16 @@ public sealed class ShippedConfigurationTests
     }
 
     [Fact]
+    public void Shipped_configuration_limits_the_time_of_a_stream()
+    {
+        var shipped = Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>()!.Timeouts;
+        var defaults = new TimeoutOptions();
+
+        Assert.Equal((30.0, 600.0), (shipped.StreamIdleSeconds, shipped.StreamMaxSeconds));
+        Assert.Equal((30.0, 600.0), (defaults.StreamIdleSeconds, defaults.StreamMaxSeconds));
+    }
+
+    [Fact]
     public void Shipped_configuration_limits_concurrent_chat_completions_and_response_bodies()
     {
         // Together they bound what requests in flight can buffer (SPEC §12).

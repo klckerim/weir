@@ -41,20 +41,22 @@ public enum AttemptOutcome
 /// A streaming call's answer, open from its first usable event on (ADR-0007); the caller disposes it.
 /// <see cref="Response"/> has no body then.
 /// </param>
+/// <param name="StreamFailed">A streaming call's 2xx came to nothing before its first usable event (ADR-0007, point 12).</param>
 public sealed record AttemptResult(
     AttemptOutcome Outcome,
     bool RequestSent,
     UpstreamResponse? Response = null,
     bool TimedOut = false,
     Exception? Error = null,
-    UpstreamStream? Stream = null)
+    UpstreamStream? Stream = null,
+    bool StreamFailed = false)
 {
     /// <summary>
-    /// Why a response has no body: its read failed (an <see cref="Error"/>, the attempt timeout included) or it was
-    /// too large. Null when there is a body or a stream, or no response.
+    /// Why a response has no body: its stream failed, its read failed (an <see cref="Error"/>, the attempt timeout
+    /// included) or it was too large. Null when there is a body or a stream, or no response.
     /// </summary>
     public ResponseBody? MissingBody => Response is { Body: null } && Stream is null
-        ? Error is null ? ResponseBody.TooLarge : ResponseBody.ReadFailed
+        ? StreamFailed ? ResponseBody.StreamFailed : Error is null ? ResponseBody.TooLarge : ResponseBody.ReadFailed
         : null;
 
     /// <summary>
@@ -95,7 +97,8 @@ public sealed class ProviderForwarder(
     IHttpClientFactory clientFactory,
     IOptions<GatewayOptions> options,
     TimeProvider timeProvider,
-    ResiliencePipelineProvider<string> pipelines)
+    ResiliencePipelineProvider<string> pipelines,
+    ProviderCircuits circuits)
 {
     private const string EventStream = "text/event-stream";
 
@@ -173,6 +176,30 @@ public sealed class ProviderForwarder(
         };
     }
 
+    /// <summary>
+    /// Counts a stream that the provider broke after its first event as one more failure: the attempt itself was judged,
+    /// as a success, when that event arrived (ADR-0007, point 14). Only while the circuit is closed: after its break time
+    /// the report would take the place of the call that tries the provider again, and keep a healthy one out.
+    /// </summary>
+    public async Task ReportBrokenStreamAsync(string provider)
+    {
+        if (!circuits.IsClosed(provider))
+        {
+            return;
+        }
+
+        var broken = new AttemptResult(AttemptOutcome.NoResponse, RequestSent: true);
+        try
+        {
+            await pipelines.GetPipeline<AttemptResult>(ProviderClients.PipelineKey(provider))
+                .ExecuteAsync(static (result, _) => ValueTask.FromResult(result), broken, CancellationToken.None);
+        }
+        catch (BrokenCircuitException)
+        {
+            // Opened in the meantime: nothing to add.
+        }
+    }
+
     private async Task<AttemptResult> SendOnceAsync(UpstreamAttempt attempt, CancellationToken cancellationToken)
     {
         var target = attempt.Target;
@@ -235,8 +262,9 @@ public sealed class ProviderForwarder(
     }
 
     /// <summary>
-    /// Waits for the first event of a 2xx. Usable means a JSON object that isn't an error; anything else leaves the
-    /// attempt without an answer, like a 2xx body that isn't a JSON object. Takes over <paramref name="response"/>.
+    /// Waits for the first event of a 2xx. Usable means a JSON object that isn't an error. An error, <c>[DONE]</c>, the end
+    /// of the stream, a reset or the attempt timeout instead is a failed stream; anything else is a broken answer, like a
+    /// 2xx body that isn't a JSON object. Takes over <paramref name="response"/>.
     /// </summary>
     private async Task<AttemptResult> OpenStreamAsync(
         UpstreamAttempt attempt,
@@ -249,15 +277,21 @@ public sealed class ProviderForwarder(
         // Empty: a body, but not an answer. Null: none that could be read.
         byte[]? body = [];
         Exception? error = null;
+        var failed = false;
         try
         {
             if (string.Equals(response.Content.Headers.ContentType?.MediaType, EventStream, StringComparison.OrdinalIgnoreCase))
             {
                 var events = new SseReader(await response.Content.ReadAsStreamAsync(linked), options.Value.MaxStreamEventBytes);
-                if (await events.ReadAsync(linked) is { } data
-                    && StreamChunk.Parse(data) is { Kind: StreamChunkKind.Answer } first)
+                var first = await UpstreamStream.ReadChunkAsync(events, linked);
+                if (first is { Kind: StreamChunkKind.Answer } answer)
                 {
-                    opened = new UpstreamStream(response, events, first);
+                    opened = new UpstreamStream(response, events, answer);
+                    body = null;
+                }
+                else if (first?.Kind != StreamChunkKind.Unusable)
+                {
+                    failed = true;
                     body = null;
                 }
             }
@@ -272,6 +306,7 @@ public sealed class ProviderForwarder(
         }
         catch (Exception exception) when (IsTransportFailure(exception))
         {
+            failed = true;
             body = null;
             error = exception;
         }
@@ -291,7 +326,8 @@ public sealed class ProviderForwarder(
             upstream,
             TimedOut: error is not null && timeout.IsCancellationRequested,
             Error: error,
-            Stream: opened);
+            Stream: opened,
+            StreamFailed: failed);
     }
 
     /// <summary>The body, or null when it is larger than <paramref name="limit"/>; never buffers more than limit + 1 bytes.</summary>

@@ -4,6 +4,7 @@ namespace Weir.Tests.Infrastructure;
 public sealed class EventReader : IAsyncDisposable
 {
     private readonly StreamReader _reader;
+    private string _ahead = string.Empty;
 
     private EventReader(Stream stream) => _reader = new StreamReader(stream);
 
@@ -24,6 +25,18 @@ public sealed class EventReader : IAsyncDisposable
         return line["data: ".Length..];
     }
 
+    /// <summary>
+    /// Until the first bytes of the next event are here, and leaves the rest unread. With an event larger than what the
+    /// connection buffers, the gateway waits for the client from then on.
+    /// </summary>
+    public async Task WaitForTheNextToBeginAsync()
+    {
+        var first = new char[1];
+        var read = await _reader.ReadAsync(first, TestContext.Current.CancellationToken).AsTask().WaitAsync(BudgetGateway.WaitLimit);
+        Assert.Equal(1, read);
+        _ahead += first[0];
+    }
+
     /// <summary>Every event up to the end of the stream.</summary>
     public async Task<List<string>> RestAsync()
     {
@@ -42,6 +55,11 @@ public sealed class EventReader : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private Task<string?> ReadLineAsync() =>
-        _reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(BudgetGateway.WaitLimit);
+    private async Task<string?> ReadLineAsync()
+    {
+        var line = await _reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(BudgetGateway.WaitLimit);
+        var ahead = _ahead;
+        _ahead = string.Empty;
+        return line is null && ahead.Length == 0 ? null : ahead + line;
+    }
 }

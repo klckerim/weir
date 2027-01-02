@@ -171,6 +171,20 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             errors.Add("Weir:Timeouts:OverallSeconds must be greater than Weir:Timeouts:AttemptSeconds.");
         }
 
+        if (options.Timeouts.StreamIdleSeconds is not (> 0 and <= MaxTimeoutSeconds))
+        {
+            errors.Add($"Weir:Timeouts:StreamIdleSeconds must be greater than 0 and at most {MaxTimeoutSeconds}.");
+        }
+
+        if (options.Timeouts.StreamMaxSeconds is not (> 0 and <= MaxTimeoutSeconds))
+        {
+            errors.Add($"Weir:Timeouts:StreamMaxSeconds must be greater than 0 and at most {MaxTimeoutSeconds}.");
+        }
+        else if (options.Timeouts.StreamMaxSeconds <= options.Timeouts.StreamIdleSeconds)
+        {
+            errors.Add("Weir:Timeouts:StreamMaxSeconds must be greater than Weir:Timeouts:StreamIdleSeconds.");
+        }
+
         if (options.Timeouts.ConnectSeconds is not (> 0 and <= MaxTimeoutSeconds))
         {
             errors.Add($"Weir:Timeouts:ConnectSeconds must be greater than 0 and at most {MaxTimeoutSeconds}.");

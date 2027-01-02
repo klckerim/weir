@@ -310,7 +310,8 @@ public sealed partial class ChatCompletionHandler(
                             call.FallbackUsed = index > 0;
                             finished = true;
                             var remaining = await SettleAnswerAsync(
-                                call, held, target, upstream.StatusCode, estimate, reported, finishReason);
+                                call, held, target, upstream.StatusCode, estimate, reported ?? estimated,
+                                usageEstimated: reported is null, finishReason);
                             return new UpstreamResult(upstream, target, call.Attempts, remaining);
                         }
 
@@ -394,16 +395,15 @@ public sealed partial class ChatCompletionHandler(
     }
 
     /// <summary>
-    /// Settles an answer at the usage the provider reported, or at the estimate when it reported none. Returns the
-    /// remaining budget like <see cref="SettleAsync"/>.
+    /// Settles a whole answer. <paramref name="billed"/> is the usage the provider reported, or an estimate when it
+    /// reported none. Returns the remaining budget like <see cref="SettleAsync"/>.
     /// </summary>
     private async Task<long?> SettleAnswerAsync(
-        Call call, Reservation reservation, RouteTarget target, int statusCode, TokenEstimate estimate, BilledTokens? reported,
-        string? finishReason)
+        Call call, Reservation reservation, RouteTarget target, int statusCode, TokenEstimate estimate, BilledTokens billed,
+        bool usageEstimated, string? finishReason)
     {
-        var billed = reported ?? new BilledTokens(estimate.PromptTokens, estimate.CompletionTokens);
         var remaining = await SettleAsync(call, reservation, billed.Total, Log(
-            call, statusCode, errorCode: null, billed, usageEstimated: reported is null, prices.CostUsd(target, billed), finishReason));
+            call, statusCode, errorCode: null, billed, usageEstimated, prices.CostUsd(target, billed), finishReason));
         RecordBilled(call, target, billed);
         metrics.AnswerFinished(call.Alias!, target, finishReason, call.CapApplied);
         metrics.Settled(target, estimate, billed);
@@ -437,7 +437,9 @@ public sealed partial class ChatCompletionHandler(
         {
             LogUpstreamUnreadable(
                 logger, target.Provider, upstream.StatusCode,
-                result.Error is { } error ? ProviderForwarder.DescribeReadFailure(error) : "larger than its limit");
+                result.Error is { } error ? ProviderForwarder.DescribeReadFailure(error)
+                    : result.StreamFailed ? "its stream ended or reported an error before the first event"
+                    : "larger than its limit");
         }
         else if (decision.Action == AttemptAction.ReturnInvalidResponse)
         {

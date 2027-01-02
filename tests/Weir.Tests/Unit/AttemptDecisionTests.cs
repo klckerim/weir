@@ -22,6 +22,8 @@ public sealed class AttemptDecisionTests
     // ...and a body that stalled or broke off after the 2xx status is also a breaker failure.
     [InlineData(200, ResponseBody.ReadFailed, Invalid, Estimate, true, false)]
     [InlineData(299, ResponseBody.Other, Invalid, Estimate, false, false)]
+    // A stream that failed before its first event has answered nothing yet, so another target may (ADR-0007, point 12).
+    [InlineData(200, ResponseBody.StreamFailed, Fallback, Estimate, true, false)]
     // 429, 408, 5xx: next target, released, a breaker failure.
     [InlineData(429, ResponseBody.JsonObject, Fallback, Release, true, false)]
     [InlineData(408, ResponseBody.Other, Fallback, Release, true, false)]

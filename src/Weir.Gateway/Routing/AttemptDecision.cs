@@ -51,6 +51,12 @@ public enum ResponseBody
     /// stalled or broke off mid-response.
     /// </summary>
     ReadFailed,
+
+    /// <summary>
+    /// A streaming call's 2xx that came to nothing before its first usable event: an error event, the end of the stream,
+    /// a reset or the attempt timeout. Nothing of an answer has arrived (ADR-0007).
+    /// </summary>
+    StreamFailed,
 }
 
 /// <summary>
@@ -68,6 +74,10 @@ public readonly record struct AttemptDecision(
     {
         >= 200 and < 300 when body == ResponseBody.JsonObject =>
             new(AttemptAction.Return, AttemptBudget.SettleUsage, BreakerFailure: false, ProviderConfigError: false),
+        // The provider says itself that there will be no answer, and the client has seen nothing: the next target may
+        // answer. Settled all the same: a 2xx doesn't say that the work wasn't done (ADR-0007, point 12).
+        >= 200 and < 300 when body == ResponseBody.StreamFailed =>
+            new(AttemptAction.Fallback, AttemptBudget.SettleEstimate, BreakerFailure: true, ProviderConfigError: false),
         // Not an answer, but the provider did the work: another attempt could bill twice. A body that stalled or
         // broke off is the provider failing, so the breaker counts it; counting can't bill twice, it never retries.
         >= 200 and < 300 when body == ResponseBody.ReadFailed =>

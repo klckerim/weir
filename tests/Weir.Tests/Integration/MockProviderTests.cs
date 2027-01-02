@@ -25,6 +25,10 @@ public sealed class MockProviderTests
     private const string SlowSeconds = "5";
     private const string RequestBody = """{"model":"mock-model","messages":[{"role":"user","content":"hi"}]}""";
 
+    private const string StreamEventSeconds = "0.1";
+    private const string StreamRequestBody =
+        """{"model":"mock-model","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}""";
+
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -124,6 +128,98 @@ public sealed class MockProviderTests
         clock.Advance(TimeSpan.FromSeconds(0.1));
         using var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Mock_streams_the_answer_word_by_word_with_usage_when_asked(bool wantsUsage)
+    {
+        var clock = new FakeTimeProvider();
+        await using var mock = Start(clock: clock);
+        using var client = mock.CreateClient();
+        var body = wantsUsage ? StreamRequestBody : StreamRequestBody.Replace("true}", "false}", StringComparison.Ordinal);
+
+        using var response = await PostStreamAsync(client, body);
+        await using var events = await EventReader.OpenAsync(response);
+
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        var first = events.NextAsync();
+        Assert.Contains("\"content\":\"This\"", await first, StringComparison.Ordinal);
+        var second = events.NextAsync();
+        await Task.Delay(50, CancellationToken); // a negative check: the next word waits for the clock
+        Assert.False(second.IsCompleted);
+
+        var rest = await ReadAllAsync(events, second, clock);
+        Assert.Equal(StreamSamples.Done, rest[^1]);
+        using var finish = JsonDocument.Parse(rest[wantsUsage ? ^3 : ^2]);
+        Assert.Equal("stop", finish.RootElement.GetProperty("choices")[0].GetProperty("finish_reason").GetString());
+        Assert.Equal(wantsUsage ? 1 : 0, rest.Count(data => data.Contains("\"usage\":{", StringComparison.Ordinal)));
+        if (wantsUsage)
+        {
+            using var last = JsonDocument.Parse(rest[^2]);
+            Assert.Equal(0, last.RootElement.GetProperty("choices").GetArrayLength());
+            var usage = last.RootElement.GetProperty("usage");
+            Assert.Equal(10, usage.GetProperty("prompt_tokens").GetInt32());
+            Assert.Equal(rest.Count - 2, usage.GetProperty("completion_tokens").GetInt32()); // one per word: rest is all but the first, and three events more
+        }
+    }
+
+    [Fact]
+    public async Task Mock_stream_break_mode_drops_the_connection_in_the_middle()
+    {
+        var clock = new FakeTimeProvider();
+        await using var mock = Start(clock: clock);
+        using var client = mock.CreateClient();
+        await SetModeAsync(client, "stream_break");
+
+        using (var plain = await PostCompletionAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.OK, plain.StatusCode); // only streams break
+        }
+
+        using var response = await PostStreamAsync(client, StreamRequestBody);
+        await using var events = await EventReader.OpenAsync(response);
+        Assert.NotNull(await events.NextAsync());
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ReadAllAsync(events, events.NextAsync(), clock));
+    }
+
+    [Fact]
+    public async Task Mock_stream_silence_mode_stops_in_the_middle_and_keeps_the_connection()
+    {
+        var clock = new FakeTimeProvider();
+        var probe = new CompletionProbe();
+        await using var mock = Start(clock: clock, probe: probe);
+        using var client = mock.CreateClient();
+        await SetModeAsync(client, "stream_silence");
+
+        var response = await PostStreamAsync(client, StreamRequestBody);
+        await using (var events = await EventReader.OpenAsync(response))
+        {
+            // Two minutes of the mock's clock: far more than the whole answer takes.
+            var read = 0;
+            var next = events.NextAsync();
+            for (var i = 0; i < 120; i++)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await Task.WhenAny(next, Task.Delay(5, CancellationToken));
+                if (next.IsCompleted)
+                {
+                    Assert.NotEqual(StreamSamples.Done, await next);
+                    read++;
+                    next = events.NextAsync();
+                }
+            }
+
+            Assert.InRange(read, 5, 100);
+            Assert.False(next.IsCompleted);
+            Assert.False(probe.Finished.IsCompleted);
+            response.Dispose();
+            await Assert.ThrowsAnyAsync<Exception>(() => next);
+        }
+
+        await probe.Finished.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
     }
 
     [Fact]
@@ -282,6 +378,34 @@ public sealed class MockProviderTests
     private static Task<HttpResponseMessage> PostCompletionAsync(HttpClient client) =>
         client.PostAsync("/v1/chat/completions", Json(RequestBody), CancellationToken);
 
+    private static Task<HttpResponseMessage> PostStreamAsync(HttpClient client, string body) =>
+        client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json(body) },
+            HttpCompletionOption.ResponseHeadersRead,
+            CancellationToken);
+
+    /// <summary>Reads to the end of a stream, moving the mock's clock whenever it waits.</summary>
+    private static async Task<List<string>> ReadAllAsync(EventReader events, Task<string?> next, FakeTimeProvider clock)
+    {
+        var all = new List<string>();
+        while (true)
+        {
+            while (!next.IsCompleted)
+            {
+                clock.Advance(TimeSpan.FromSeconds(0.1));
+                await Task.WhenAny(next, Task.Delay(5, CancellationToken));
+            }
+
+            if (await next is not { } data)
+            {
+                return all;
+            }
+
+            all.Add(data);
+            next = events.NextAsync();
+        }
+    }
+
     private static async Task SetModeAsync(HttpClient client, string mode)
     {
         using var response = await SendControlAsync(client, HttpMethod.Post, $$"""{"mode":"{{mode}}"}""");
@@ -323,6 +447,7 @@ public sealed class MockProviderTests
         {
             builder.UseSetting("MockProvider:ControlToken", controlToken);
             builder.UseSetting("MockProvider:SlowSeconds", SlowSeconds);
+            builder.UseSetting("MockProvider:StreamEventSeconds", StreamEventSeconds);
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<ILoggerProvider>(_startupErrors);

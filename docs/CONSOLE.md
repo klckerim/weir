@@ -82,6 +82,8 @@ Playground tab. It lives in the page's state only: a reload forgets it.
 - **Served:** alias `mock`, any prompt.
 - **Fallback:** Chaos → `mock` to `server_error`, send with `local-fallback`: `mock-b` answers after 2 attempts.
 - **502:** the same chaos setting, sent with `mock` (no second target). Set `mock` back to `ok` afterwards.
+- **A broken stream:** Chaos → `mock` to `stream_break` or `stream_silence`. The Playground doesn't stream, so send the message from
+  a streaming client (Open WebUI, or curl with `"stream": true`). Its row on Requests is a 200 with `stream_interrupted`.
 - **429s:** a tenant with `--daily-limit 700 --rpm 3`. Checking the key calls `/v1/models`, which counts against the
   RPM, so the third quick send is `rate_limited` (Retry-After about 20 s). Wait, then send again until the budget runs
   out: each send reserves about 630 tokens (the Playground's answer cap of 512 + the prompt) and bills 30, so below

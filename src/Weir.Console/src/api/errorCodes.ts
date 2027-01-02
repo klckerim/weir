@@ -13,6 +13,7 @@ export const errorCodes = [
   'internal_error',
   'upstream_unavailable',
   'upstream_invalid_response',
+  'stream_interrupted',
   'upstream_circuit_open',
   'server_overloaded',
   'service_unavailable',

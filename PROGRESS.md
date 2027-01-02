@@ -1,7 +1,15 @@
 # Progress
 
 ## Last session
-2027-01-02 (21) — **A2a.1 approved by the owner** after trying it in real traffic: two long `writer` chats (`319fd963`, `e3259f54`) were refused by Groq and went on to Gemini, 2 attempts each. The first of them broke in the middle of Gemini's stream after 4.5 s, the first real break seen: it cost its reservation (21,760), and the client got no sign of it. That is A2b's case. **Correction:** "Groq adds the completion cap to a single request's size" is not settled. `b7048f48` had 6,742 prompt tokens and a cap of 4,096, more than the refused requests, on the same model, and got a 200; cached tokens that don't count toward the quota are a possible explanation (ADR-0008, `docs/pricing-sources.md`). No new measurement. **Now: A2b, red tests first.**
+2027-01-02 (22) — **A2b, breaks, timeouts and billing: built on `feat/streaming`, waiting for the owner's trial.** SPEC v0.43 (§5.1, §5.4, §5.5, §5.7, §5.8, criteria 5d and 5e).
+- Before the first event, an error, an end, a reset or a timeout settles the reservation and falls back with a new one. After it, a broken answer costs the largest of reservation, last usage and counted output, ends with a `stream_interrupted` event and counts for the breaker if the provider broke it.
+- A whole answer that only lost its `[DONE]` costs its usage and is a normal 200. `StreamIdleSeconds` 30, `StreamMaxSeconds` 600.
+- MockProvider streams, with the modes `stream_break` and `stream_silence`: two more buttons in the Chaos tab, no new screen.
+- Red tests first. `verify.sh full`: 1,100 .NET and 100 Console tests. `verify.sh e2e`: passed. 17 mutations, all caught; one of them, "last event before the settlement" had survived at first and got a test with a real row lock.
+- Tried on real Kestrel with curl: normal, Stop, break, silence (cut after 30 s), fallback to `mock-b`; the budget added up. A client that stopped reading was cut at the (shortened) maximum time and logged as `stream_interrupted`. Not tried: a real provider that breaks.
+- Code and security review: nothing blocking. Fixed: a slow client could still count against the provider's breaker, a late break could keep a circuit open, invalid UTF-8 from a provider threw in the counter, and the budget is now settled before the breaker hears of the break. Accepted and in SPEC §12: three broken streams can open a quiet provider's circuit; 32 unread streams fill the instance.
+
+Before that: 2027-01-02 (21) — **A2a.1 approved by the owner** after trying it in real traffic: two long `writer` chats (`319fd963`, `e3259f54`) were refused by Groq and went on to Gemini, 2 attempts each. The first of them broke in the middle of Gemini's stream after 4.5 s, the first real break seen: it cost its reservation (21,760), and the client got no sign of it. That is A2b's case. **Correction:** "Groq adds the completion cap to a single request's size" is not settled. `b7048f48` had 6,742 prompt tokens and a cap of 4,096, more than the refused requests, on the same model, and got a 200; cached tokens that don't count toward the quota are a possible explanation (ADR-0008, `docs/pricing-sources.md`). No new measurement. **Now: A2b, red tests first.**
 
 Before that: 2027-01-02 (20) — **A2a approved by the owner. A2a.1, the fallback on a provider's 413, built.** Found in the trial: a long chat got Groq's `413 Request too large` (free plan, 8,000 tokens per minute), and Weir returned it although Gemini could have answered. Now a 413 moves on to the next target with the same reservation, streaming or not, and the breaker doesn't count it; from the last target it reaches the client. Red tests first (8), SPEC v0.42 (§5.5, criterion 11b). How Groq sizes a single request: see (21). The error text still reaches the client as it is (B0).
 
@@ -117,11 +125,9 @@ Before that: 2026-12-24 (14) — **Console milestone complete; PR `feat/console`
   - `9b6de43` — k6 with a Release gateway: p95 overhead **2.95 ms @ 50 req/s, 0.81 ms @ 200 req/s**; at 200 req/s p99 6.4 ms (Debug: 37 ms), max 83 ms (Debug: 262 ms). The Aspire CLI always runs `bin/Debug` (`dotnet run -c Release` is ignored, `aspire run` has no configuration option), so the Release gateway runs on its own on 5081 next to the AppHost, with the AppHost's connection string and OTLP settings. Method in `load/README.md`, Debug numbers kept for comparison.
 
 ## In progress
-- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) built, **waiting for the owner**. Then A2b (stop again) and A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02).
+- **A2 on `feat/streaming`**: A2.0 (smoke test) done, ADR-0007 accepted (2027-01-02). A2a done and approved (2027-01-02). A2a.1 (fallback on a provider's 413) done and approved (2027-01-02). A2b built, **waiting for the owner**. Then A2c. **No PR into `main` before A2b is approved** (owner, 2027-01-02).
   - Each provider has a second `HttpClient` for streams (`provider-<name>:stream`): a decompressing .NET handler always adds `Accept-Encoding: gzip, …`, even next to `identity`.
-  - Until A2b a stream has no time limit after its first event: a silent provider holds the request and its slot until the client leaves.
   - Found on the way and fixed for both paths: .NET quotes an invalid chunk header in its exception (the answer's text, in hex), and both Weir's log and Polly's telemetry wrote it out. Failed reads are now logged by kind only.
-  - MockProvider doesn't stream: `stream: true` on `mock` → 502 and a settled reservation.
 - **C1: closed.** Approved on 2027-01-01, PR #11 merged on 2027-01-02. To know when updating a local checkout:
   - The migration `AddRequestLogFinishReason` adds one nullable column; it runs when the gateway starts.
   - Requests with images, audio, files, `extra_body`, provider-run tools, unknown fields or `$ref` in a schema now get 400 (they went through before). List and measured cost: ADR-0008.
@@ -242,7 +248,6 @@ Step 4 risk resolved: the AppHost passes the dashboard URL reliably (environment
 10. Delivery (last, after the demo and the Console; target per ADR-0005) — 10.1 Dockerfile · 10.2 deploy workflow, probes, shutdown grace (AC 18) · 10.3 README, live `curl` (AC 19, 20)
 
 ## Open questions
-- Should MockProvider learn to stream (ROADMAP A2)? Without it, streaming can only be tried locally with a real provider, and A2b's breaks can't be shown in the chaos panel.
 - C1's open questions (Gemini's tokenizer, `$ref`, invalid UTF-8 → 500) were decided on 2027-01-01 and moved to `docs/ROADMAP.md`.
 - **(2026-12-26, Open WebUI trial) Evidence for C1:** 6 of the 13 `fast` requests without a completion limit used more tokens than they had reserved (up to 1,065 against 834). `owui-low` ended at 1,458 of 1,500: its last request reserved 852 and used 886, so it stayed under the limit by 42 tokens of luck.
 - **(2026-12-26, Open WebUI trial) Tool definitions are over-reserved about 5 times:** they count by UTF-8 bytes (SPEC §5.4), so a chat with Open WebUI's built-in tools reserved ~41,900 tokens where Groq counted 8,504. Safe for the limit, but a tenant with a small daily limit gets 400 for every such chat. Option: count the JSON with the tokenizer like text. **Decided (user, 2026-12-26): stays for now, it errs in the safe direction** (ROADMAP, "Known and accepted for now").

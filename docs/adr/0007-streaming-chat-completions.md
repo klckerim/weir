@@ -80,7 +80,7 @@ Not measured: an error inside a stream, what a provider bills for a cancelled st
    - This differs from a broken 2xx body without streaming (no fallback). There the provider has probably produced the whole answer; here not one token has arrived.
 
 13. **An error after the commit.** The status can't change any more. Weir writes one last event in the OpenAI error shape (`data: {"error": {…}}`, code `stream_interrupted`, new) and closes without `[DONE]`. **The provider's own error event is never forwarded**: its text can name the operator's organization (ROADMAP B0). The log row keeps status 200 with `error_code = stream_interrupted`, or is 499 / `client_disconnected` when the client left.
-14. **Circuit breaker.** An attempt is judged at the first usable event, so that a half-open circuit doesn't wait for a whole stream. A later break caused by the provider is reported as an additional failure. A client that leaves, a size limit and shutdown don't count.
+14. **Circuit breaker.** An attempt is judged at the first usable event, so that a half-open circuit doesn't wait for a whole stream. A later break caused by the provider is reported as an additional failure. A client that leaves, a size limit and shutdown don't count. Neither does a break after Weir has waited for the client for more than `StreamIdleSeconds` in all, nor one that comes while the circuit isn't closed (added with A2b, 2027-01-02).
 
 ### Limits
 

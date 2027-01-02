@@ -46,6 +46,17 @@ public static class StreamSamples
     public static string Content(string text) =>
         $$$"""{"id":"chatcmpl-g","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":{{{JsonSerializer.Serialize(text)}}}},"finish_reason":null}]}""";
 
+    /// <summary>A provider's error in the middle of a stream; its text names the operator's organization.</summary>
+    public const string Error = """{"error":{"message":"Rate limit reached in organization org_secret","code":"rate_limit_exceeded"}}""";
+
+    /// <summary>A choice's last chunk, with or without usage (106 prompt + 1,713 completion, like Groq's).</summary>
+    public static string Finish(int index, bool withUsage) =>
+        $$$"""{"choices":[{"index":{{{index}}},"delta":{},"finish_reason":"stop"}]{{{(withUsage ? ",\"usage\":{\"prompt_tokens\":106,\"completion_tokens\":1713,\"total_tokens\":1819}" : "")}}}}""";
+
+    /// <summary>A request with more members, e.g. <c>"n":2</c>.</summary>
+    public static string RequestWith(string members) =>
+        $$$"""{"model":"fast","messages":[{"role":"user","content":"hi"}],"stream":true,{{{members}}}}""";
+
     /// <summary>A chunk with text and the usage so far.</summary>
     public static string WithUsage(string text, long prompt, long completion, long total, string? finishReason = null) =>
         $$$"""{"choices":[{"delta":{"content":{{{JsonSerializer.Serialize(text)}}},"role":"assistant"},"finish_reason":{{{JsonSerializer.Serialize(finishReason)}}},"index":0}],"object":"chat.completion.chunk","usage":{"completion_tokens":{{{completion}}},"prompt_tokens":{{{prompt}}},"total_tokens":{{{total}}}}}""";

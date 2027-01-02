@@ -70,14 +70,14 @@ Why: a spending limit is only worth something if a request can't cost more than 
 
 ## A2 — Streaming (SSE)
 
-Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a and A2a.1, the fallback on a provider's 413, are done: the owner tried both in Open WebUI with real providers and approved them (2027-01-02). A2b is in progress.**
+Status: **in progress** on `feat/streaming`. Design: [ADR-0007](adr/0007-streaming-chat-completions.md) (Accepted 2027-01-02). The ADR holds every rule; this section the order and the tests. **A2a and A2a.1, the fallback on a provider's 413, are done: the owner tried both in Open WebUI with real providers and approved them (2027-01-02). A2b is built and waits for the owner's trial.**
 
 | Sub-step | Work | Ends with |
 |---|---|---|
 | A2.0 | Smoke test against Groq and Gemini: `scripts/stream-smoke.sh` | **Done** (2027-01-02); results in `docs/pricing-sources.md` |
 | A2a | Normal streams: SSE parser with `MaxStreamEventBytes`, forwarding, usage, settlement at the end | **Done** (2027-01-02), approved by the owner |
 | A2a.1 | Fallback on a provider's 413, streaming or not (found in the A2a trial; not about streaming, but it blocks daily use on Groq's free plan) | **Done** (2027-01-02), approved by the owner |
-| A2b | Breaks, timeouts and billing rules | The owner tries it; only then the PR into `main` |
+| A2b | Breaks, timeouts and billing rules; MockProvider streams, for trying them | **Built** (2027-01-02), waiting for the owner; only then the PR into `main` |
 | A2c | `MaxStreamBytes`, `weir.usage.missing`, `streamed` column | The owner's approval |
 
 - **No PR into `main` before A2b is approved** (owner, 2027-01-02): streaming with incomplete billing isn't merged.
@@ -132,9 +132,9 @@ Two existing tests expect `stream_not_supported` and change: `Streaming_request_
 
 Added while building: a malformed usage doesn't replace an earlier one; `finish_reason` over several choices; a 2xx without a usable first event → 502; no first event within the attempt timeout; `Content_in_a_broken_chunk_header_is_never_logged` (.NET quotes the broken line in its exception, also without streaming).
 
-**How A2a handles what A2b will change:** a 2xx that fails before its first event is a `502 upstream_invalid_response` without fallback, as without streaming. A break after the first event ends the stream without `[DONE]`, settles the reservation and is logged with status 200 and `upstream_unavailable` or `upstream_invalid_response`; a client that left gets 499 / `client_disconnected`.
+**How A2a handled what A2b has changed since:** a 2xx that failed before its first event was a `502 upstream_invalid_response` without fallback, as without streaming. A break after the first event ended the stream without `[DONE]`, settled the reservation and was logged with status 200 and `upstream_unavailable` or `upstream_invalid_response`; a client that left got 499 / `client_disconnected`.
 
-**A2b tests** (2027-01-02, written before the code). All red today unless marked; **M** = also checked by mutation.
+**A2b tests** (2027-01-02, written before the code). "Today" is the state before A2b: all red then unless marked. **M** = also checked by mutation (17 mutations, all caught in the end).
 
 Before the first event: fallback (ADR-0007, point 12)
 
@@ -159,7 +159,7 @@ A broken answer (points 9, 10 and 13)
 13. `Stream_without_usage_settles_the_larger_of_reservation_and_counted_output`: with `[DONE]`.
 14. Unit: what is counted (`content`, `reasoning` / `reasoning_content`, `refusal`, tool-call names and arguments, all choices), and text that isn't valid UTF-16.
 15. `Bill_of_a_broken_stream_above_its_reservation_is_an_overrun`: `weir.budget.overruns`.
-16. `Break_after_the_first_event_ends_with_stream_interrupted_and_without_done`: reset, end, no JSON, an error event, an event over the limit. No fallback; the row keeps 200 with `stream_interrupted`; settled and logged before the client sees the event. **M**
+16. `Break_after_the_first_event_ends_with_stream_interrupted_and_without_done`: reset, end, no JSON, an error event, an event over the limit. No fallback; the row keeps 200 with `stream_interrupted`; settled and logged before the client sees the event (`Broken_stream_is_settled_and_logged_before_the_last_event_is_sent`, added after a mutation of the order survived). **M**
 17. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client; also as `event: error` without a top-level `error`. **M**
 
 Time (limits table)
@@ -187,6 +187,12 @@ Decided while writing the list, within ADR-0007:
 - **`.NET` may read on for up to 2 s or 1 MiB after a half-read response is disposed** (from the A2a reviews). The streaming client's handler gets small limits instead (1 KiB, 250 ms), enough to reuse the connection after a normal end.
 - **`event: error` marks an error event, whatever its data looks like.** A chunk without `choices` stays part of the answer: neither provider sends one, and ending a paid answer over an unknown extra event would cost more than it protects.
 - **The maximum time counts as the provider's failure only while Weir waits for the provider,** not while it waits for a client that reads slowly. Otherwise a client could open the breaker for everyone.
+
+Added after the code and security reviews (2027-01-02):
+- `Break_of_a_stream_whose_client_was_slow_does_not_count_as_a_breaker_failure`: once Weir has waited for the client for more than `StreamIdleSeconds` in all, a break proves nothing against the provider. **M**
+- `Break_that_comes_after_the_circuit_opened_does_not_keep_it_open`: a break is reported only while the circuit is closed. **M**
+- `Text_that_is_not_valid_utf8_is_counted_by_its_length`: reading such a string throws in .NET.
+- Accepted: three broken streams on an otherwise quiet provider open its circuit for everyone, like three timeouts would (SPEC §12).
 
 ## C2 — Budget in micro-USD, per day or month
 

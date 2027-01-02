@@ -9,6 +9,12 @@ public enum MockMode
     ServerError,
     Slow,
     Hang,
+
+    /// <summary>A stream's connection drops in the middle of the answer; other requests are answered as in <see cref="Ok"/>.</summary>
+    StreamBreak,
+
+    /// <summary>A stream stops sending in the middle of the answer; other requests are answered as in <see cref="Ok"/>.</summary>
+    StreamSilence,
 }
 
 public static class MockModes
@@ -20,6 +26,8 @@ public static class MockModes
         ["server_error"] = MockMode.ServerError,
         ["slow"] = MockMode.Slow,
         ["hang"] = MockMode.Hang,
+        ["stream_break"] = MockMode.StreamBreak,
+        ["stream_silence"] = MockMode.StreamSilence,
     };
 
     public static IEnumerable<string> Names => ByName.Keys;

@@ -38,7 +38,14 @@ public static class ProviderClients
         {
             var name = provider.Key;
             AddClient(ClientName(name), name, "application/json", DecompressionMethods.All);
-            AddClient(StreamClientName(name), name, "text/event-stream", DecompressionMethods.None);
+            AddClient(StreamClientName(name), name, "text/event-stream", DecompressionMethods.None, handler =>
+            {
+                // A stream that is given up half-read would be read on for up to 2 s or 1 MiB to save its connection,
+                // and the provider would go on producing (ADR-0007, point 11). These limits are enough for the few bytes
+                // that follow [DONE].
+                handler.MaxResponseDrainSize = 1024;
+                handler.ResponseDrainTimeout = TimeSpan.FromMilliseconds(250);
+            });
 
             // The breaker wraps the whole attempt, timeout included, and counts what SPEC §5.5's table marks
             // (ProviderForwarder.IsBreakerFailure). Never a retry: falling back to the next target is the only one.
@@ -52,6 +59,7 @@ public static class ProviderClients
                     SamplingDuration = TimeSpan.FromSeconds(breaker.SamplingSeconds),
                     MinimumThroughput = breaker.MinimumThroughput,
                     BreakDuration = TimeSpan.FromSeconds(breaker.BreakSeconds),
+                    StateProvider = context.ServiceProvider.GetRequiredService<ProviderCircuits>().StateOf(name),
                     // A bug in Weir (an exception) is not the provider's failure.
                     ShouldHandle = args => ValueTask.FromResult(
                         args.Outcome.Result is { } result && ProviderForwarder.IsBreakerFailure(result)),
@@ -59,11 +67,14 @@ public static class ProviderClients
             });
         }
 
+        builder.Services.AddSingleton<ProviderCircuits>();
         builder.Services.AddSingleton<ProviderForwarder>();
         builder.Services.AddHostedService<ProviderHandlerReport>();
         return builder;
 
-        void AddClient(string clientName, string provider, string accept, DecompressionMethods decompression) =>
+        void AddClient(
+            string clientName, string provider, string accept, DecompressionMethods decompression,
+            Action<SocketsHttpHandler>? configure = null) =>
             builder.Services.AddHttpClient(clientName)
                 .ConfigureHttpClient((services, client) =>
                 {
@@ -75,14 +86,19 @@ public static class ProviderClients
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
                     client.DefaultRequestHeaders.UserAgent.Add(userAgent);
                 })
-                .ConfigurePrimaryHttpMessageHandler(services => new SocketsHttpHandler
+                .ConfigurePrimaryHttpMessageHandler(services =>
                 {
-                    // A stuck connect fails fast and falls back instead of using up the attempt (SPEC §5.5).
-                    ConnectTimeout = services.GetRequiredService<IOptions<GatewayOptions>>().Value.Timeouts.Connect,
-                    AllowAutoRedirect = false,
-                    AutomaticDecompression = decompression,
-                    // One handler serves every tenant: a provider's Set-Cookie must not be replayed for others.
-                    UseCookies = false,
+                    var handler = new SocketsHttpHandler
+                    {
+                        // A stuck connect fails fast and falls back instead of using up the attempt (SPEC §5.5).
+                        ConnectTimeout = services.GetRequiredService<IOptions<GatewayOptions>>().Value.Timeouts.Connect,
+                        AllowAutoRedirect = false,
+                        AutomaticDecompression = decompression,
+                        // One handler serves every tenant: a provider's Set-Cookie must not be replayed for others.
+                        UseCookies = false,
+                    };
+                    configure?.Invoke(handler);
+                    return handler;
                 });
     }
 }

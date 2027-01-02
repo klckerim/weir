@@ -24,6 +24,9 @@ public sealed class ErrorCode
     public static readonly ErrorCode InternalError = Define("internal_error");
     public static readonly ErrorCode UpstreamUnavailable = Define("upstream_unavailable");
     public static readonly ErrorCode UpstreamInvalidResponse = Define("upstream_invalid_response");
+    /// <summary>An answer that broke off after its first event: the last event of its stream, and the log's code.</summary>
+    public static readonly ErrorCode StreamInterrupted = Define("stream_interrupted");
+
     public static readonly ErrorCode UpstreamCircuitOpen = Define("upstream_circuit_open");
     public static readonly ErrorCode ServerOverloaded = Define("server_overloaded");
     public static readonly ErrorCode ServiceUnavailable = Define("service_unavailable");
