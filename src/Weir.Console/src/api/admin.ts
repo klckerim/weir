@@ -3,7 +3,6 @@
 
 export interface AdminInfo {
   dashboardUrl: string | null;
-  chaosEnabled: boolean;
 }
 
 /** A request_log row (SPEC §14.4: the field list is fixed). */
@@ -54,25 +53,6 @@ export interface TenantRow {
   remainingTokens: number;
 }
 
-/** MockProvider's modes (SPEC §5.8), in the order the chaos panel shows them. */
-export const chaosModes = [
-  'ok',
-  'rate_limited',
-  'server_error',
-  'slow',
-  'hang',
-  'stream_break',
-  'stream_silence',
-] as const;
-export type ChaosMode = (typeof chaosModes)[number];
-
-/** A MockProvider the gateway can switch (SPEC §14.4): `a` = provider `mock`, `b` = `mock-b` (§14.5). */
-export interface ChaosTarget {
-  target: string;
-  /** Null when the MockProvider didn't answer (unreachable, timed out, non-2xx, or an unknown mode). */
-  mode: ChaosMode | null;
-}
-
 /** 401 from /admin: the key is wrong or no longer configured on the gateway. */
 export class AdminKeyRejectedError extends Error {
   constructor() {
@@ -104,21 +84,11 @@ export function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
-async function adminFetch(
-  path: string,
-  adminKey: string,
-  signal: AbortSignal | undefined,
-  body?: unknown,
-): Promise<Response> {
+async function adminGet(path: string, adminKey: string, signal?: AbortSignal): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(path, {
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-      headers: {
-        Authorization: `Bearer ${adminKey}`,
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
+      headers: { Authorization: `Bearer ${adminKey}`, Accept: 'application/json' },
       cache: 'no-store',
       ...(signal ? { signal } : {}),
     });
@@ -135,11 +105,6 @@ async function adminFetch(
   if (!response.ok) {
     throw new AdminRequestError(await errorMessage(response), response.status);
   }
-  return response;
-}
-
-async function adminGet(path: string, adminKey: string, signal?: AbortSignal): Promise<unknown> {
-  const response = await adminFetch(path, adminKey, signal);
   try {
     return (await response.json()) as unknown;
   } catch {
@@ -179,14 +144,10 @@ export async function fetchAdminInfo(adminKey: string, signal?: AbortSignal): Pr
     }
     throw error;
   }
-  if (
-    !isObject(body) ||
-    !(body['dashboardUrl'] === null || typeof body['dashboardUrl'] === 'string') ||
-    typeof body['chaosEnabled'] !== 'boolean'
-  ) {
+  if (!isObject(body) || !(body['dashboardUrl'] === null || typeof body['dashboardUrl'] === 'string')) {
     throw unexpected('/admin/info');
   }
-  return { dashboardUrl: body['dashboardUrl'], chaosEnabled: body['chaosEnabled'] };
+  return { dashboardUrl: body['dashboardUrl'] };
 }
 
 /** The query string in a fixed order, so the same filter always gives the same URL. */
@@ -219,31 +180,4 @@ export async function fetchTenants(adminKey: string, signal?: AbortSignal): Prom
     throw unexpected('/admin/tenants');
   }
   return body['items'] as TenantRow[];
-}
-
-function isChaosMode(value: unknown): value is ChaosMode {
-  return typeof value === 'string' && (chaosModes as readonly string[]).includes(value);
-}
-
-export async function fetchChaosModes(adminKey: string, signal?: AbortSignal): Promise<ChaosTarget[]> {
-  const body = await adminGet('/admin/chaos/mode', adminKey, signal);
-  if (!isObject(body) || !Array.isArray(body['targets'])) {
-    throw unexpected('/admin/chaos/mode');
-  }
-  return body['targets'].map((item: unknown) => {
-    if (!isObject(item) || typeof item['target'] !== 'string') {
-      throw unexpected('/admin/chaos/mode');
-    }
-    return { target: item['target'], mode: isChaosMode(item['mode']) ? item['mode'] : null };
-  });
-}
-
-/** Switches one MockProvider; 204 on success. The gateway sends the control token, never the browser (§14.4). */
-export async function setChaosMode(
-  adminKey: string,
-  target: string,
-  mode: ChaosMode,
-  signal?: AbortSignal,
-): Promise<void> {
-  await adminFetch('/admin/chaos/mode', adminKey, signal, { mode, target });
 }

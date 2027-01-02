@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Weir.Gateway.Admin;
@@ -305,7 +307,7 @@ public sealed class AdminChaosTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Chaos_without_configured_targets_returns_404_and_info_reports_it_off()
+    public async Task Chaos_without_configured_targets_returns_404()
     {
         var mock = new FakeProvider();
         var settings = BudgetGateway.Settings();
@@ -315,28 +317,35 @@ public sealed class AdminChaosTests(PostgresFixture postgres)
 
         using var get = await admin.GetAsync("/admin/chaos/mode", CancellationToken);
         using var post = await PostModeAsync(gateway, """{"mode":"ok"}""");
-        using var info = await admin.GetAsync("/admin/info", CancellationToken);
-        using var infoBody = JsonDocument.Parse(await info.Content.ReadAsStringAsync(CancellationToken));
 
         Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
-        Assert.False(infoBody.RootElement.GetProperty("chaosEnabled").GetBoolean());
         Assert.Empty(mock.Requests);
     }
 
     [Fact]
-    public async Task Chaos_with_configured_targets_is_reported_on_in_info()
+    public async Task Chaos_is_off_in_production_even_with_configured_targets()
     {
-        await using var gateway = await StartAsync(new FakeProvider());
-        using var admin = gateway.ClientWithKey(AdminKey);
+        var mock = new FakeProvider();
+        await using var factory = new WeirAppFactory(
+            WeirAppFactory.UnreachableDatabase,
+            Settings(),
+            configureServices: services => services.AddHttpClient(AdminChaos.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => mock)
+                .SetHandlerLifetime(Timeout.InfiniteTimeSpan));
+        await using var app = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", AdminKey);
 
-        using var info = await admin.GetAsync("/admin/info", CancellationToken);
-        var text = await info.Content.ReadAsStringAsync(CancellationToken);
+        using var get = await client.GetAsync("/admin/chaos/mode", CancellationToken);
+        using var post = await client.PostAsync(
+            "/admin/chaos/mode", new StringContent("""{"mode":"ok"}""", Encoding.UTF8, "application/json"), CancellationToken);
+        using var info = await client.GetAsync("/admin/info", CancellationToken);
 
-        using var body = JsonDocument.Parse(text);
-        Assert.True(body.RootElement.GetProperty("chaosEnabled").GetBoolean());
-        Assert.DoesNotContain(TokenA, text, StringComparison.Ordinal);
-        Assert.DoesNotContain(TokenB, text, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, info.StatusCode); // the rest of /admin is there
+        Assert.Empty(mock.Requests);
     }
 
     [Theory]

@@ -1,4 +1,4 @@
-// Weir's own error codes (SPEC §5.1, plus upstream_client_error and client_disconnected), for the outcome filter of
+// Weir's own error codes (SPEC §5.1, plus client_disconnected), for the outcome filter of
 // /admin/requests (SPEC §14.4). The gateway's Endpoints/ErrorCode is the source; the .NET test
 // Console_error_code_list_matches_the_gateway fails when this list and ErrorCode.All differ.
 export const errorCodes = [

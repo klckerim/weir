@@ -286,9 +286,7 @@ export function RequestsView({ dashboardUrl, pollIntervalMs = 2000 }: RequestsVi
       ) : current.rows.length === 0 ? (
         <div className="panel empty">
           <p>{filtered ? 'No requests match these filters.' : 'No requests yet.'}</p>
-          {!filtered && (
-            <p className="muted">Send one from the Playground or with curl; it shows up here within two seconds.</p>
-          )}
+          {!filtered && <p className="muted">Send one with a tenant key; it shows up here within two seconds.</p>}
         </div>
       ) : (
         <>

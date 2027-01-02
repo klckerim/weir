@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -6,7 +6,7 @@ import { FakeGateway, invalidKey, json } from './test/fakeFetch';
 
 const adminKey = 'admin-key-0123456789abcdefghijklmnop';
 const storageKey = 'weir.adminKey';
-const info = { dashboardUrl: 'https://localhost:17000', chaosEnabled: true };
+const info = { dashboardUrl: 'https://localhost:17000' };
 
 // A gateway that accepts the key: info, an empty request log and no tenants.
 function acceptingGateway() {
@@ -48,6 +48,23 @@ describe('admin key screen (C11)', () => {
     for (const call of gateway.calls) {
       expect(call.headers.get('Authorization')).toBe(`Bearer ${adminKey}`);
     }
+  });
+
+  it('The_menu_has_only_requests_and_tenants_and_an_old_link_opens_requests', async () => {
+    sessionStorage.setItem(storageKey, adminKey);
+    window.location.hash = '#playground';
+    acceptingGateway().install();
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Requests' })).toBeInTheDocument();
+    const menu = screen.getByRole('navigation', { name: 'Console sections' });
+    expect(
+      within(menu)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Requests', 'Tenants']);
+    expect(screen.queryByText(/chaos/i)).not.toBeInTheDocument();
   });
 
   it('A_rejected_key_is_not_stored_and_the_key_screen_says_so', async () => {

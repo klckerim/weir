@@ -91,7 +91,7 @@ if [[ "$mode" == "e2e" ]]; then
 
   # Runs on every exit, Ctrl+C included. Failure artifacts must not hold a key: a failed expect() attaches an
   # accessibility snapshot of the page to error-context.md, and that snapshot holds the value of password fields (the
-  # tenant key); Playwright has no switch for it. So both keys are redacted in every artifact; if a file still holds
+  # admin key); Playwright has no switch for it. So both keys are redacted in every artifact; if a file still holds
   # one afterwards (a binary one), or the search itself fails, the folder is deleted. Screenshots show password
   # fields as dots. Then the tenant is deactivated (tried even if create failed: it can fail after the insert).
   e2e_cleanup() {

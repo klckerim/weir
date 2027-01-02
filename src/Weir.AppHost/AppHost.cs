@@ -60,8 +60,8 @@ var gateway = builder.AddDotnetProject("gateway", "../Weir.Gateway/Weir.Gateway.
     .WithEnvironment("Weir__Providers__mock-b__BaseUrl", ReferenceExpression.Create($"{mockProviderB.GetEndpoint("http")}/v1"))
     .WaitFor(mockProvider)
     .WaitFor(mockProviderB)
-    // The chaos switch (SPEC §14.4): the gateway calls each instance's /_control/mode with its token, so the token
-    // never reaches the browser.
+    // The chaos switch (SPEC §14.4): the gateway calls each instance's /_control/mode with its token, so whoever
+    // switches a mode only needs the admin key.
     .WithEnvironment("Weir__Admin__MockControl__Targets__a__BaseUrl", mockProvider.GetEndpoint("http"))
     .WithEnvironment("Weir__Admin__MockControl__Targets__a__Token", mockControlToken)
     .WithEnvironment("Weir__Admin__MockControl__Targets__b__BaseUrl", mockProviderB.GetEndpoint("http"))

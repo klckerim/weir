@@ -59,18 +59,14 @@ public static class AdminEndpoints
         admin.Map("/{**rest}", () => Results.NotFound());
         admin.Map("/", () => Results.NotFound());
         admin.MapGet("/info", (IOptions<AdminOptions> adminOptions) =>
-        {
-            var current = adminOptions.Value;
-            return TypedResults.Ok(new AdminInfo(
-                string.IsNullOrEmpty(current.DashboardUrl) ? null : current.DashboardUrl,
-                current.MockControl.IsEnabled));
-        });
+            TypedResults.Ok(new AdminInfo(
+                string.IsNullOrEmpty(adminOptions.Value.DashboardUrl) ? null : adminOptions.Value.DashboardUrl)));
         admin.MapAdminRequests();
         admin.MapAdminTenants();
-        admin.MapAdminChaos(options);
+        admin.MapAdminChaos(options, app.ServiceProvider.GetRequiredService<IHostEnvironment>());
 
         return app;
     }
 }
 
-public sealed record AdminInfo(string? DashboardUrl, bool ChaosEnabled);
+public sealed record AdminInfo(string? DashboardUrl);

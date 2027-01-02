@@ -2,7 +2,6 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeGateway, json } from '../test/fakeFetch';
 import { renderWithSession } from '../test/renderWithSession';
-import { ChaosView } from './ChaosView';
 import { RequestsView } from './RequestsView';
 import { TenantsView } from './TenantsView';
 
@@ -26,14 +25,6 @@ function gateway() {
   return new FakeGateway()
     .on('GET /admin/requests', () => json(200, { items: [], nextBefore: null }))
     .on('GET /admin/tenants', () => json(200, { items: [] }))
-    .on('GET /admin/chaos/mode', () =>
-      json(200, {
-        targets: [
-          { target: 'a', mode: 'ok' },
-          { target: 'b', mode: 'ok' },
-        ],
-      }),
-    )
     .install();
 }
 
@@ -92,13 +83,6 @@ describe('polling while the tab is hidden (SPEC §14.2)', () => {
     renderWithSession(<TenantsView />);
 
     await expectPausedWhileHidden(fake, ['/admin/tenants']);
-  });
-
-  it('Chaos_pauses_while_hidden_and_refreshes_on_return', async () => {
-    const fake = gateway();
-    renderWithSession(<ChaosView chaosEnabled />);
-
-    await expectPausedWhileHidden(fake, ['/admin/chaos/mode']);
   });
 
   it('A_view_opened_in_a_hidden_tab_makes_no_call_until_the_tab_is_shown', async () => {

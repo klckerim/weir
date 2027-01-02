@@ -4,7 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
 declare const process: { env: Record<string, string | undefined> };
 
 // On a failure Playwright writes an accessibility snapshot of the page to error-context.md, and that snapshot holds the
-// value of password fields (the tenant key). This switch drops the page-wide snapshot taken at the end of a failed test
+// value of password fields (the admin key). This switch drops the page-wide snapshot taken at the end of a failed test
 // (checked on Playwright 1.66); a failed expect() still attaches its own, which no option turns off, so
 // `scripts/verify.sh e2e` redacts both keys from test-results/ after every run. Set before the workers start, so they
 // inherit it.
@@ -22,7 +22,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   // `list` prints test titles only. No HTML report and no trace: both record every action's arguments, so the admin
-  // key and the tenant key typed into the page would be written to disk.
+  // key typed into the page and the tenant key sent with a request would be written to disk.
   reporter: 'list',
   use: {
     baseURL: process.env['CONSOLE_URL'] ?? 'http://localhost:5070',
