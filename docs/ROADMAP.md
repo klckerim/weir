@@ -134,25 +134,59 @@ Added while building: a malformed usage doesn't replace an earlier one; `finish_
 
 **How A2a handles what A2b will change:** a 2xx that fails before its first event is a `502 upstream_invalid_response` without fallback, as without streaming. A break after the first event ends the stream without `[DONE]`, settles the reservation and is logged with status 200 and `upstream_unavailable` or `upstream_invalid_response`; a client that left gets 499 / `client_disconnected`.
 
-**A2b tests** (first list from ADR-0007; reviewed with the owner when A2b starts)
+**A2b tests** (2027-01-02, written before the code). All red today unless marked; **M** = also checked by mutation.
 
-1. `First_event_error_settles_the_first_reservation_and_falls_back_with_a_new_one` (owner, 2027-01-02): both amounts are in `used_tokens`, `attempts` is 2, one log row.
-2. `First_event_error_returns_429_when_the_second_reservation_does_not_fit` (owner, 2027-01-02): `budget_exceeded`, the secondary isn't called, the first reservation stays settled, nothing stays reserved.
-3. `First_event_error_on_the_last_target_returns_502_upstream_unavailable`
-4. `Stream_that_ends_resets_or_times_out_before_its_first_event_falls_back`
-5. `Finished_answer_is_settled_at_its_usage_when_the_connection_ends_before_done`: client and upstream side.
-6. `Usage_without_finish_reason_does_not_finish_the_answer`: Gemini's shape, cut in the middle → at least the reservation.
-7. `Answer_with_several_choices_is_finished_only_when_all_have_a_finish_reason`: `n` = 2, one finished → at least the reservation.
-8. `Broken_stream_settles_the_largest_of_reservation_last_usage_and_counted_output`: each of the three once the largest.
-9. `Client_disconnect_cancels_the_upstream_stream`: log row 499 / `client_disconnected`.
-10. `Error_after_the_first_event_ends_with_stream_interrupted_and_without_done`: no fallback.
-11. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client.
-12. `Silent_stream_is_cut_after_the_idle_timeout`, `Endless_stream_is_cut_after_the_maximum_time`
-13. `Break_after_the_first_event_counts_as_a_breaker_failure`; a client disconnect doesn't.
+Before the first event: fallback (ADR-0007, point 12)
 
-To look at when A2b starts (from the A2a reviews):
-- .NET may go on reading a response that is disposed half-read (up to 1 MiB or 2 s) before it closes the connection, when no read is pending at that moment. "Cancelled at once" (ADR-0007, point 11) needs a test with the real handler.
-- An error that isn't a top-level `error` object (`event: error`, or a chunk without `choices`) counts as part of the answer and would be forwarded. Not seen at either provider.
+1. `First_event_error_settles_the_first_reservation_and_falls_back_with_a_new_one` (owner): both amounts are in `used_tokens`, `attempts` is 2, one log row. **M**
+2. `First_event_error_returns_429_when_the_second_reservation_does_not_fit` (owner): `budget_exceeded`, the secondary isn't called, the first reservation stays settled, nothing stays reserved.
+3. `First_event_error_on_the_last_target_returns_502_upstream_unavailable`: the provider's text isn't in it.
+4. `Stream_that_ends_or_breaks_before_its_first_event_falls_back`: end of the stream, `[DONE]`, reset; `Stream_that_sends_no_first_event_falls_back_after_the_attempt_timeout`.
+5. `Failure_before_the_first_event_counts_as_a_breaker_failure`; not an event stream, no JSON or too large stays `502 upstream_invalid_response` without fallback and doesn't count (green today).
+6. Unit: the decision table, `weir.fallback.reason` and `error.type` for these failures.
+
+A finished answer (point 8)
+
+7. `Finished_answer_is_settled_at_its_usage_when_the_connection_ends_before_done`: end, reset, error event, silence. The client gets `[DONE]`, the row is a normal 200. **M**
+8. `Finished_answer_is_settled_at_its_usage_when_the_client_leaves_before_done`
+9. `Usage_without_finish_reason_does_not_finish_the_answer`: Gemini's shape, cut in the middle → at least the reservation. **M**
+10. `Usage_before_the_last_finish_reason_does_not_finish_the_answer`: the number came too early → at least the reservation.
+11. `Answer_with_several_choices_is_finished_only_when_all_have_a_finish_reason`: `n` = 2, one finished → at least the reservation; both → the usage. **M**
+
+A broken answer (points 9, 10 and 13)
+
+12. `Broken_stream_settles_the_largest_of_reservation_last_usage_and_counted_output`: each of the three once the largest. **M**
+13. `Stream_without_usage_settles_the_larger_of_reservation_and_counted_output`: with `[DONE]`.
+14. Unit: what is counted (`content`, `reasoning` / `reasoning_content`, `refusal`, tool-call names and arguments, all choices), and text that isn't valid UTF-16.
+15. `Bill_of_a_broken_stream_above_its_reservation_is_an_overrun`: `weir.budget.overruns`.
+16. `Break_after_the_first_event_ends_with_stream_interrupted_and_without_done`: reset, end, no JSON, an error event, an event over the limit. No fallback; the row keeps 200 with `stream_interrupted`; settled and logged before the client sees the event. **M**
+17. `Provider_error_event_is_never_forwarded`: an organization id in its text doesn't reach the client; also as `event: error` without a top-level `error`. **M**
+
+Time (limits table)
+
+18. `Silent_stream_is_cut_after_the_idle_timeout`. Comments don't count as an event.
+19. `Stream_with_regular_events_is_not_cut_by_the_idle_timeout` (green today). **M**: a timer that isn't reset turns it red.
+20. `Endless_stream_is_cut_after_the_maximum_time`
+21. `Client_that_stops_reading_is_cut_after_the_maximum_time`: its slot is free again, the breaker doesn't count it.
+22. Unit: both settings must be positive, and the maximum larger than the idle time; shipped values 30 and 600.
+
+Client and breaker (points 11 and 14)
+
+23. `Client_disconnect_cancels_the_upstream_stream`: real handler; log row 499 / `client_disconnected`, the reservation settled. Once while Weir waits for the provider, once while it waits for the client.
+24. `Break_after_the_first_event_counts_as_a_breaker_failure`; `Client_disconnect_and_an_event_over_the_limit_do_not_count_as_breaker_failures` (green today). **M**
+
+MockProvider (a development tool, for trying A2b by hand)
+
+25. `Mock_streams_the_answer_word_by_word_with_usage_when_asked`, `Mock_stream_break_mode_drops_the_connection_in_the_middle`, `Mock_stream_silence_mode_stops_in_the_middle_and_keeps_the_connection`. The two modes answer a request without `stream` like `ok`.
+26. The gateway's `/admin/chaos/mode` knows the two modes; the Console's Chaos tab shows them as two more buttons. No new screen.
+
+A2a tests that change because their interim behaviour ends: the breaks in `StreamSettlementTests` (last event, error code), the two first-event cases that now fall back, and `Stream_that_sends_no_first_event_is_cut_by_the_attempt_timeout`.
+
+Decided while writing the list, within ADR-0007:
+- **A finished answer that loses its connection is a success.** The client gets `[DONE]` from Weir, the log row has no error, the breaker counts nothing. If the client left first, the row is still a 200: the whole answer was produced and its price is known.
+- **`.NET` may read on for up to 2 s or 1 MiB after a half-read response is disposed** (from the A2a reviews). The streaming client's handler gets small limits instead (1 KiB, 250 ms), enough to reuse the connection after a normal end.
+- **`event: error` marks an error event, whatever its data looks like.** A chunk without `choices` stays part of the answer: neither provider sends one, and ending a paid answer over an unknown extra event would cost more than it protects.
+- **The maximum time counts as the provider's failure only while Weir waits for the provider,** not while it waits for a client that reads slowly. Otherwise a client could open the breaker for everyone.
 
 ## C2 — Budget in micro-USD, per day or month
 
