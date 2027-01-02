@@ -165,6 +165,17 @@ public sealed class GatewayOptionsTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
+    public void Max_stream_event_must_be_positive(int bytes)
+    {
+        var options = ValidOptions();
+        options.MaxStreamEventBytes = bytes;
+
+        AssertFails(options, "MaxStreamEventBytes");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
     public void Completion_caps_must_be_positive(long tokens)
     {
         var options = ValidOptions();

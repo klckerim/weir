@@ -110,6 +110,11 @@ public sealed class GatewayOptionsValidator : IValidateOptions<GatewayOptions>
             errors.Add("Weir:MaxResponseBodyBytes must be between 1 and 2147483647.");
         }
 
+        if (options.MaxStreamEventBytes <= 0)
+        {
+            errors.Add("Weir:MaxStreamEventBytes must be positive.");
+        }
+
         if (options.CompletionCaps.Default <= 0)
         {
             errors.Add("Weir:CompletionCaps:Default must be positive.");

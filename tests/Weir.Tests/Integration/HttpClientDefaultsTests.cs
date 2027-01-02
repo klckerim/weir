@@ -43,7 +43,7 @@ public sealed class HttpClientDefaultsTests
         _ = app.Services;
 
         var reports = recorder.Records.Where(r => r.Category == "Weir.Gateway.Providers.ProviderHandlerReport").ToList();
-        Assert.Equal(2, reports.Count);
+        Assert.Equal(4, reports.Count); // each provider's client and its streaming client
         Assert.All(reports, report =>
         {
             Assert.Equal(LogLevel.Information, report.Level);
@@ -51,7 +51,9 @@ public sealed class HttpClientDefaultsTests
             Assert.Contains("ConnectTimeout 00:00:00.7000000", report.Text, StringComparison.Ordinal);
         });
         Assert.Contains(reports, r => r.Text.Contains("Provider primary client", StringComparison.Ordinal));
+        Assert.Contains(reports, r => r.Text.Contains("Provider primary streaming client", StringComparison.Ordinal));
         Assert.Contains(reports, r => r.Text.Contains("Provider secondary client", StringComparison.Ordinal));
+        Assert.Contains(reports, r => r.Text.Contains("Provider secondary streaming client", StringComparison.Ordinal));
     }
 
     private sealed class CountingHandler(HttpStatusCode status) : HttpMessageHandler

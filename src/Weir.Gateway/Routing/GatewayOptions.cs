@@ -40,6 +40,12 @@ public sealed class GatewayOptions
     /// </summary>
     public long MaxResponseBodyBytes { get; set; } = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// A streamed event larger than this ends the stream. An event is the only part of a stream that is held in memory;
+    /// the largest one measured was 8,795 bytes, and the longest possible answers need about 680 KiB (ADR-0007).
+    /// </summary>
+    public int MaxStreamEventBytes { get; set; } = 1024 * 1024;
+
     /// <summary>Completion limits for requests that have none of their own (SPEC §5.1, ADR-0008).</summary>
     public CompletionCapOptions CompletionCaps { get; set; } = new();
 
@@ -116,10 +122,12 @@ public sealed class CircuitBreakerOptions
 /// </summary>
 public sealed class TimeoutOptions
 {
-    /// <summary>One upstream call, from sending the request to the last byte of the response.</summary>
+    /// <summary>One upstream call, from sending the request to the last byte of the response, or to a stream's first event.</summary>
     public double AttemptSeconds { get; set; } = 30;
 
-    /// <summary>All attempts of one request together; when it expires the request ends with a 502.</summary>
+    /// <summary>
+    /// All attempts of one request together, up to a stream's first event; when it expires the request ends with a 502.
+    /// </summary>
     public double OverallSeconds { get; set; } = 60;
 
     /// <summary>

@@ -14,7 +14,6 @@ public sealed class ErrorCode
     private static readonly List<ErrorCode> Defined = [];
 
     public static readonly ErrorCode InvalidRequest = Define("invalid_request");
-    public static readonly ErrorCode StreamNotSupported = Define("stream_not_supported");
     public static readonly ErrorCode InvalidApiKey = Define("invalid_api_key");
     public static readonly ErrorCode ModelNotAllowed = Define("model_not_allowed");
     public static readonly ErrorCode ModelNotFound = Define("model_not_found");

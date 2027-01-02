@@ -12,13 +12,21 @@ public static class ProviderClients
     /// <summary>The named <see cref="HttpClient"/> of a provider.</summary>
     public static string ClientName(string provider) => $"provider-{provider.ToLowerInvariant()}";
 
+    /// <summary>
+    /// The client for a provider's streaming calls. A handler that decompresses always asks for compression, whatever the
+    /// request says, and compression can hold events back (ADR-0007); so streams need a handler of their own. A colon
+    /// can't be in a provider's name (it separates configuration keys), so no other provider's client has this name.
+    /// </summary>
+    public static string StreamClientName(string provider) => $"{ClientName(provider)}:stream";
+
     /// <summary>The key of a provider's resilience pipeline (its circuit breaker).</summary>
     public static string PipelineKey(string provider) => $"provider-{provider.ToLowerInvariant()}";
 
     /// <summary>
-    /// One named client per configured provider (SPEC §5.5): no <c>HttpClient.Timeout</c> (per-attempt timeouts and
+    /// Two named clients per configured provider, one of them for streams (SPEC §5.5): no <c>HttpClient.Timeout</c> (per-attempt timeouts and
     /// the circuit breaker come with the resilience pipeline), redirects not followed, responses decompressed so
-    /// <c>usage</c> can be read and capped at <see cref="GatewayOptions.MaxResponseBodyBytes"/>, no cookies. Default headers are the allow-list's fixed part; nothing from the client is copied.
+    /// <c>usage</c> can be read and capped at <see cref="GatewayOptions.MaxResponseBodyBytes"/> (streams: never compressed), no
+    /// cookies. Default headers are the allow-list's fixed part; nothing from the client is copied.
     /// </summary>
     public static TBuilder AddProviderClients<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
@@ -29,26 +37,8 @@ public static class ProviderClients
         foreach (var provider in providers)
         {
             var name = provider.Key;
-            builder.Services.AddHttpClient(ClientName(name))
-                .ConfigureHttpClient((services, client) =>
-                {
-                    // From the validated options, so the client and the validator can't disagree.
-                    var options = services.GetRequiredService<IOptions<GatewayOptions>>().Value;
-                    client.BaseAddress = ProviderOptions.NormalizeBaseUrl(options.Providers[name].BaseUrl);
-                    client.Timeout = Timeout.InfiniteTimeSpan;
-                    client.MaxResponseContentBufferSize = options.MaxResponseBodyBytes;
-                    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    client.DefaultRequestHeaders.UserAgent.Add(userAgent);
-                })
-                .ConfigurePrimaryHttpMessageHandler(services => new SocketsHttpHandler
-                {
-                    // A stuck connect fails fast and falls back instead of using up the attempt (SPEC §5.5).
-                    ConnectTimeout = services.GetRequiredService<IOptions<GatewayOptions>>().Value.Timeouts.Connect,
-                    AllowAutoRedirect = false,
-                    AutomaticDecompression = DecompressionMethods.All,
-                    // One handler serves every tenant: a provider's Set-Cookie must not be replayed for others.
-                    UseCookies = false,
-                });
+            AddClient(ClientName(name), name, "application/json", DecompressionMethods.All);
+            AddClient(StreamClientName(name), name, "text/event-stream", DecompressionMethods.None);
 
             // The breaker wraps the whole attempt, timeout included, and counts what SPEC §5.5's table marks
             // (ProviderForwarder.IsBreakerFailure). Never a retry: falling back to the next target is the only one.
@@ -72,5 +62,27 @@ public static class ProviderClients
         builder.Services.AddSingleton<ProviderForwarder>();
         builder.Services.AddHostedService<ProviderHandlerReport>();
         return builder;
+
+        void AddClient(string clientName, string provider, string accept, DecompressionMethods decompression) =>
+            builder.Services.AddHttpClient(clientName)
+                .ConfigureHttpClient((services, client) =>
+                {
+                    // From the validated options, so the client and the validator can't disagree.
+                    var options = services.GetRequiredService<IOptions<GatewayOptions>>().Value;
+                    client.BaseAddress = ProviderOptions.NormalizeBaseUrl(options.Providers[provider].BaseUrl);
+                    client.Timeout = Timeout.InfiniteTimeSpan;
+                    client.MaxResponseContentBufferSize = options.MaxResponseBodyBytes;
+                    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+                    client.DefaultRequestHeaders.UserAgent.Add(userAgent);
+                })
+                .ConfigurePrimaryHttpMessageHandler(services => new SocketsHttpHandler
+                {
+                    // A stuck connect fails fast and falls back instead of using up the attempt (SPEC §5.5).
+                    ConnectTimeout = services.GetRequiredService<IOptions<GatewayOptions>>().Value.Timeouts.Connect,
+                    AllowAutoRedirect = false,
+                    AutomaticDecompression = decompression,
+                    // One handler serves every tenant: a provider's Set-Cookie must not be replayed for others.
+                    UseCookies = false,
+                });
     }
 }

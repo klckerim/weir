@@ -2,9 +2,9 @@ namespace Weir.Tests.Infrastructure;
 
 /// <summary>
 /// A response body that never delivers a byte: every read waits until it is cancelled (a stalled provider), or fails
-/// with the given error (a connection reset mid-body).
+/// with the given error (a connection reset mid-body). <paramref name="reading"/> completes with the first read.
 /// </summary>
-public sealed class BrokenBodyStream(Exception? error = null) : Stream
+public sealed class BrokenBodyStream(Exception? error = null, TaskCompletionSource? reading = null) : Stream
 {
     public override bool CanRead => true;
 
@@ -22,6 +22,7 @@ public sealed class BrokenBodyStream(Exception? error = null) : Stream
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        reading?.TrySetResult();
         if (error is not null)
         {
             throw error;

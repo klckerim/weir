@@ -2,7 +2,7 @@
 
 [Open WebUI](https://github.com/open-webui/open-webui) as a real chat client of a locally running Weir. Every message goes through Weir: it is authenticated by a tenant key, rate-limited, metered against the tenant's budget and shows up as a row in the Weir Console.
 
-**Streaming must be off** until Weir supports it (docs/ROADMAP.md, step A2). With streaming on, Weir answers `400 stream_not_supported` and Open WebUI shows that error instead of a reply.
+Streaming works: answers appear word by word, which is Open WebUI's default.
 
 ## Start
 
@@ -32,13 +32,19 @@ Create a tenant first (see CLAUDE.md, "Create a tenant"; the key is printed once
 
 The key is typed into Open WebUI by hand and is never written to a file of this repository. Open WebUI stores it, and the chats, in its own volume (`open-webui-data`). That is the client's data: Weir itself still stores no prompt or completion content.
 
-## Turn streaming off
+## Streaming
 
-- **For everyone, per model (recommended for a team):** Avatar → **Settings** → **Models** (admin section) → the model → **Advanced Params** → **Stream Chat Response**: **Off** → **Save**.
-- **Just for you:** Avatar → **Settings** → **Profile** → **Advanced** → **Advanced Parameters** → **Stream Chat Response**: **Off**.
-- **Just this chat:** the chat's **Controls** → **Advanced Params** → **Stream Chat Response**: **Off**.
+Open WebUI streams unless it was told not to. Nothing to do on a fresh setup. If you turned it off for an earlier version of Weir, set **Stream Chat Response** back to **Default** or **On** in the place where you changed it:
+
+- **Per model:** Avatar → **Settings** → **Models** (admin section) → the model → **Advanced Params** → **Save**.
+- **Just for you:** Avatar → **Settings** → **Profile** → **Advanced** → **Advanced Parameters**.
+- **Just this chat:** the chat's **Controls** → **Advanced Params**.
 
 Order of precedence: the model's value wins over the chat's, and the chat's over your own settings.
+
+- The `mock` alias doesn't stream: give the tenant a real one (`--aliases fast,writer`). A streamed message to `mock` gets `502` and costs its reservation.
+- **Pressing Stop costs the whole reservation**, about 4,200 tokens for a short chat, however little of the answer was there (docs/adr/0007). Weir can't know what the provider bills for a cancelled answer. A smaller **max_tokens** (below) makes it cheaper.
+- While a model thinks, nothing may appear for a few seconds. Groq's models send their thinking as text, which Open WebUI can show in a block of its own; Gemini's stays silent until the answer starts.
 
 ## Turn Builtin Tools off on a small provider plan
 

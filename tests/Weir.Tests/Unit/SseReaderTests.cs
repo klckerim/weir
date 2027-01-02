@@ -1,0 +1,151 @@
+using System.Text;
+using Weir.Gateway.Providers;
+using Weir.Tests.Infrastructure;
+
+namespace Weir.Tests.Unit;
+
+/// <summary>The event-stream parser (ADR-0007): only <c>data</c> matters, and no event is buffered beyond its limit.</summary>
+public sealed class SseReaderTests
+{
+    private const int Limit = 1_000;
+
+    private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("data: one\n\ndata: two\n\n")]
+    [InlineData("data: one\r\n\r\ndata: two\r\n\r\n")]
+    [InlineData("data:one\n\ndata:two\n\n")] // the space after the colon is optional
+    [InlineData(": keep-alive\n\ndata: one\n: in between\n\n:\n\ndata: two\n\n")]
+    [InlineData("event: message\nid: 7\nretry: 10\ndata: one\n\ndatabase: no\ndata: two\n\n")]
+    [InlineData("\n\n\ndata: one\n\n\n\ndata: two\n\n")]
+    [InlineData("data:\n\ndata: one\n\ndata\n\ndata: two\n\n")] // an event without data is no event
+    [InlineData("data: one\n\ndata: two\n")] // no blank line after the last event
+    [InlineData("data: one\n\ndata: two")]
+    [InlineData("\uFEFFdata: one\n\ndata: two\n\n")]
+    public async Task Reads_the_data_of_every_event(string stream)
+    {
+        Assert.Equal(["one", "two"], await ReadAsync(stream));
+        Assert.Equal(["one", "two"], await ReadAsync(stream, bytesPerRead: 1));
+    }
+
+    [Fact]
+    public async Task Keeps_everything_after_the_first_space()
+    {
+        Assert.Equal(["  {\"a\": \"b: c\"} "], await ReadAsync("data:   {\"a\": \"b: c\"} \n\n"));
+    }
+
+    [Fact]
+    public async Task Joins_several_data_lines_of_one_event()
+    {
+        Assert.Equal(["{\n\"a\":1}"], await ReadAsync("data: {\r\ndata: \"a\":1}\r\n\r\n"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(7)]
+    public async Task Event_split_across_reads_is_put_together(int bytesPerRead)
+    {
+        // Also inside a UTF-8 character: ç is 2 bytes, 🍵 is 4.
+        string[] sent = [StreamSamples.Content("çay 🍵"), StreamSamples.GroqFinish, StreamSamples.Done];
+
+        Assert.Equal(sent, await ReadAsync(ScriptedStream.Events(sent), bytesPerRead));
+        Assert.Equal(sent, await ReadAsync(ScriptedStream.Events(sent).ReplaceLineEndings("\r\n"), bytesPerRead));
+    }
+
+    [Fact]
+    public async Task Many_events_in_one_read_come_out_one_by_one()
+    {
+        var sent = Enumerable.Range(0, 2_000).Select(i => StreamSamples.Content($"word {i}")).ToList();
+
+        Assert.Equal(sent, await ReadAsync(ScriptedStream.Events([.. sent])));
+    }
+
+    [Fact]
+    public async Task Empty_stream_has_no_events()
+    {
+        Assert.Empty(await ReadAsync(string.Empty));
+        Assert.Empty(await ReadAsync(": only a comment\n\n"));
+    }
+
+    [Theory]
+    [InlineData("\n", 1)]
+    [InlineData("\n", 16_384)]
+    [InlineData("\r\n", 1)]
+    [InlineData("\r\n", 16_384)]
+    public async Task Event_as_large_as_the_limit_is_read(string lineEnd, int bytesPerRead)
+    {
+        var data = new string('x', Limit - $"data: {lineEnd}".Length);
+
+        Assert.Equal(
+            ["a", data, "b"],
+            await ReadAsync(ScriptedStream.Events("a", data, "b").ReplaceLineEndings(lineEnd), bytesPerRead));
+        await Assert.ThrowsAsync<SseEventTooLargeException>(
+            () => ReadAsync(ScriptedStream.Events(data + "x").ReplaceLineEndings(lineEnd), bytesPerRead));
+    }
+
+    [Theory]
+    [InlineData("data: ", 1)]
+    [InlineData("data: ", 16_384)]
+    [InlineData(": a comment that never ends ", 16_384)]
+    public async Task Event_over_the_limit_is_refused_without_buffering_more_than_the_limit(string start, int bytesPerRead)
+    {
+        var source = new ChunkedStream(Encoding.UTF8.GetBytes(start + new string('x', 1_000_000) + "\n\n"), bytesPerRead);
+        var reader = new SseReader(source, Limit);
+
+        await Assert.ThrowsAsync<SseEventTooLargeException>(() => reader.ReadAsync(CancellationToken).AsTask());
+
+        // Not more than a whole event with its blank line could take.
+        Assert.InRange(source.BytesRead, Limit, Limit + 2);
+    }
+
+    [Fact]
+    public async Task Many_data_lines_count_together_against_the_limit()
+    {
+        var source = new ChunkedStream(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("data: xxxx\n", 100_000)) + "\n"), 16_384);
+        var reader = new SseReader(source, Limit);
+
+        await Assert.ThrowsAsync<SseEventTooLargeException>(() => reader.ReadAsync(CancellationToken).AsTask());
+        Assert.InRange(source.BytesRead, Limit, Limit + 2);
+    }
+
+    [Fact]
+    public async Task Comments_do_not_add_up_to_the_limit()
+    {
+        // Keep-alives while a model thinks: each one is dropped as soon as its line is complete.
+        var stream = string.Concat(Enumerable.Repeat(": keep-alive\n", 10_000)) + "data: one\n\n";
+
+        Assert.Equal(["one"], await ReadAsync(stream));
+    }
+
+    [Fact]
+    public async Task Read_failures_reach_the_caller()
+    {
+        var reader = new SseReader(new BrokenBodyStream(new IOException("reset")), Limit);
+
+        await Assert.ThrowsAsync<IOException>(() => reader.ReadAsync(CancellationToken).AsTask());
+    }
+
+    private static async Task<List<string>> ReadAsync(string stream, int bytesPerRead = int.MaxValue)
+    {
+        var reader = new SseReader(new ChunkedStream(Encoding.UTF8.GetBytes(stream), bytesPerRead), Limit);
+        var events = new List<string>();
+        while (await reader.ReadAsync(CancellationToken) is { } data)
+        {
+            events.Add(Encoding.UTF8.GetString(data.Span));
+        }
+
+        return events;
+    }
+
+    /// <summary>Gives out at most <paramref name="bytesPerRead"/> bytes at a time, like a slow connection.</summary>
+    private sealed class ChunkedStream(byte[] content, int bytesPerRead) : MemoryStream(content)
+    {
+        public long BytesRead => Position;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, bytesPerRead)], cancellationToken);
+    }
+}
